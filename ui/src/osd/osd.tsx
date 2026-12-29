@@ -12,12 +12,14 @@ type Line = {
   badge: HTMLSpanElement;
   title: HTMLSpanElement;
   detail: HTMLSpanElement;
+  action: HTMLButtonElement;
   icon: string;
   tone: OsdTone | null;
 };
 
 const HOLD_MS = 1800;
 const HOLD_FAIL_MS = 3200;
+const HOLD_BANNER_MS = 4500;
 // A pending item that never resolves still lets the card go.
 const PENDING_MAX_MS = 15000;
 const LEAVE_MS = 160;
@@ -33,11 +35,13 @@ const lines: Line[] = [];
 let seq = 0;
 let holdTimer = 0;
 let leaveTimer = 0;
+let holdMs = HOLD_MS;
 
 const createLine = (): Line => {
   let badge!: HTMLSpanElement;
   let title!: HTMLSpanElement;
   let detail!: HTMLSpanElement;
+  let action!: HTMLButtonElement;
   const el = (
     <div class="wp-osd__line">
       <span class="wp-badge wp-badge--lg" ref={badge} />
@@ -45,10 +49,21 @@ const createLine = (): Line => {
         <span class="wp-osd__title" ref={title} />
         <span class="wp-osd__detail" ref={detail} />
       </span>
+      <button
+        type="button"
+        class="wp-osd__action"
+        ref={action}
+        onclick={() => {
+          post({ type: 'osdAction' });
+          leave();
+        }}
+      >
+        <Icon name="undo" />
+      </button>
     </div>
   ) as HTMLDivElement;
 
-  return { el, badge, title, detail, icon: '', tone: null };
+  return { el, badge, title, detail, action, icon: '', tone: null };
 };
 
 const renderLine = (line: Line, item: OsdItem): void => {
@@ -73,6 +88,9 @@ const renderLine = (line: Line, item: OsdItem): void => {
   line.tone = tone;
   setText(line.title, item.title);
   setText(line.detail, item.detail);
+  setHidden(line.action, !item.action);
+  setAttr(line.action, 'aria-label', item.action ?? '');
+  setAttr(line.action, 'title', item.action ?? '');
 };
 
 // Measured at once, before the window has this size; the layout size leaves out the entry animation's scale.
@@ -98,10 +116,25 @@ const leave = (): void => {
   }, LEAVE_MS);
 };
 
-const show = (items: OsdItem[]): void => {
+// The pointer over the card keeps it.
+const hold = (): void => {
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(leave, holdMs);
+};
+card.addEventListener('pointerenter', () => {
+  clearTimeout(holdTimer);
+});
+card.addEventListener('pointerleave', () => {
+  if (!card.hidden && !card.classList.contains('is-leaving')) {
+    hold();
+  }
+});
+
+const show = (items: OsdItem[], banner: boolean): void => {
   clearTimeout(holdTimer);
   clearTimeout(leaveTimer);
   setClass(card, 'is-leaving', false);
+  setClass(card, 'wp-osd--banner', banner);
   const entering = card.hidden;
   while (lines.length < items.length) {
     const line = createLine();
@@ -125,10 +158,14 @@ const show = (items: OsdItem[]): void => {
     void card.offsetWidth;
     card.classList.add('is-entering');
   }
-  holdTimer = setTimeout(
-    leave,
-    pending ? PENDING_MAX_MS : failed ? HOLD_FAIL_MS : HOLD_MS,
-  );
+  holdMs = pending
+    ? PENDING_MAX_MS
+    : failed
+      ? HOLD_FAIL_MS
+      : banner
+        ? HOLD_BANNER_MS
+        : HOLD_MS;
+  hold();
   reportSize();
 };
 
@@ -152,7 +189,7 @@ const onMessage = (msg: HostToOsd): void => {
   applyCommon(msg, onMessage);
   if (msg.type === 'osd') {
     seq = msg.seq;
-    show(msg.items);
+    show(msg.items, msg.banner);
   } else if (msg.type === 'osdPlaced') {
     reportPainted();
   }

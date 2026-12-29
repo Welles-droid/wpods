@@ -243,6 +243,8 @@ export type OsdItem = {
   title: string;
   detail: string;
   tone: OsdTone;
+  // Accessible name of the button on the line; no button without it.
+  action?: string;
 };
 
 type CommonMessage =
@@ -389,7 +391,8 @@ export type PopupToHost =
 export type HostToOsd =
   | CommonMessage
   | ({ type: 'init' } & Labels & Prefs)
-  | { type: 'osd'; seq: number; items: OsdItem[] }
+  // banner: at the top of the screen, stays longer.
+  | { type: 'osd'; seq: number; banner: boolean; items: OsdItem[] }
   // The window has the reported size; the page answers osdReady once it painted.
   | { type: 'osdPlaced' };
 
@@ -398,4 +401,5 @@ export type OsdToHost =
   | { type: 'ready'; page: 'osd' }
   | { type: 'osdSize'; width: number; height: number }
   | { type: 'osdReady' }
+  | { type: 'osdAction' }
   | { type: 'osdHidden'; value: number };

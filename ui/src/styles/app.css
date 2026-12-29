@@ -312,6 +312,51 @@ span.wp-menu__glyph {
     transform: none;
   }
 }
+/* AirPods moved between this PC and another device: at the top of the screen, enters from there. */
+.wp-osd--banner {
+  min-width: 280px;
+  padding: var(--space-3);
+}
+.wp-osd--banner.is-entering {
+  animation-name: wp-osd-in-top;
+}
+@keyframes wp-osd-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.wp-osd--banner .wp-osd__text {
+  flex: 1;
+  padding-inline-end: var(--space-2);
+}
+.wp-osd__action {
+  appearance: none;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  cursor: pointer;
+}
+.wp-osd__action[hidden] {
+  display: none;
+}
+.wp-osd__action:hover {
+  filter: brightness(1.08);
+}
+.wp-osd__action:active {
+  transform: scale(0.94);
+}
 .wp-osd__line {
   display: flex;
   align-items: center;

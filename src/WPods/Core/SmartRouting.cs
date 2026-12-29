@@ -31,6 +31,23 @@ internal static class SmartRouting
         .Add("localscore", 100).Add("reason", "Hijackv2").Add("audioRoutingScore", FullScore)
         .Add("audioRoutingSetOwnershipToFalse", true).Add("remotescore", FullScore));
 
+    /// <summary>The user undid the other device's takeover here.</summary>
+    public static byte[] TakeBack(ulong to) => Relay(to, new Opack(3)
+        .Add("audioRoutingSetOwnershipToFalse", true).Add("audioRoutingShowReverseUI", true).Add("reason", "ReverseBannerTapped"));
+
+    /// <summary>The sender's name ("btName") in a relayed message, or null.</summary>
+    public static string? DeviceName(ReadOnlySpan<byte> p)
+    {
+        int at = p.IndexOf("btName"u8);
+        if (at < 0 || (at += 6) >= p.Length)
+        {
+            return null;
+        }
+        // OPACK string: 0x40 + length up to 32, or 0x61 and a length byte.
+        int length = p[at] is >= 0x40 and <= 0x60 ? p[at] - 0x40 : p[at] == 0x61 && at + 1 < p.Length ? p[++at] : -1;
+        return length >= 0 && at + 1 + length <= p.Length ? Encoding.UTF8.GetString(p.Slice(at + 1, length)) : null;
+    }
+
     /// <summary>A relayed message in which the sender takes the AirPods.</summary>
     public static bool IsHijack(ReadOnlySpan<byte> p) =>
         p.Length > 14 && p[4] == 0x11 && p[5] == 0 && p.IndexOf("audioRoutingSetOwnershipToFalse\u0001"u8) >= 0;

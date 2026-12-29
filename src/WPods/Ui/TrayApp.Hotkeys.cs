@@ -18,7 +18,7 @@ internal sealed partial class TrayApp
     private static readonly ListeningMode[] NoiseOrder =
         [ListeningMode.Off, ListeningMode.Transparency, ListeningMode.Adaptive, ListeningMode.NoiseCancellation];
 
-    private sealed record OsdItem(string Icon, string Title, string Detail, string Tone);
+    private sealed record OsdItem(string Icon, string Title, string Detail, string Tone, string? Action = null);
 
     private sealed record Outcome(OsdItem Item, Sounds.Cue? Cue);
 
@@ -26,6 +26,8 @@ internal sealed partial class TrayApp
     private Hotkeys _hotkeys = null!;
     private PopupWindow? _osd;
     private bool _osdShown;
+    // The banner for moved AirPods: at the top, where the hotkey notification is at the bottom.
+    private bool _osdBanner;
     private bool _osdSuspendPending;
     private Size _osdSize;
     // Monitor the notification shows on, kept while it stays up so new content doesn't move it.
@@ -562,14 +564,26 @@ internal sealed partial class TrayApp
 
     // ---- Notification window ----
 
-    private void ShowOsd(List<OsdItem?> items)
+    /// <summary>The AirPods moved to another device (its name, "" when unknown), or here (null).</summary>
+    private void ShowMoved(ulong address, string? other)
+    {
+        string name = _connections.Session?.State.Name ?? DeviceName(address);
+        ShowOsd([other is null
+            ? new OsdItem("pc", name, Text("moved.toPc"), "on")
+            : new OsdItem("phone", name, other.Length == 0 ? Text("moved.toOther") : Text("moved.to").Replace("{device}", other, StringComparison.Ordinal), "off", Text("moved.takeBack"))],
+            banner: true);
+    }
+
+    private void ShowOsd(List<OsdItem?> items, bool banner = false)
     {
         if (_exiting)
         {
             return;
         }
+        _osdBanner = banner;
         Utf8JsonWriter w = _writer.Begin("osd");
         w.WriteNumber("seq", ++_osdSeq);
+        w.WriteBoolean("banner", banner);
         w.WriteStartArray("items");
         foreach (OsdItem? item in items)
         {
@@ -582,6 +596,10 @@ internal sealed partial class TrayApp
             w.WriteString("title", item.Title);
             w.WriteString("detail", item.Detail);
             w.WriteString("tone", item.Tone);
+            if (item.Action is not null)
+            {
+                w.WriteString("action", item.Action);
+            }
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -675,6 +693,10 @@ internal sealed partial class TrayApp
                 NativeUi.SetWindowInt(_osd!.Handle, NativeUi.DwmwaCloak, 0);
                 PostVisibility(pane, true);
                 break;
+            case "osdAction" when _osdBanner:
+                Log.Info("route", "banner: take back clicked");
+                _ = Task.Run(() => _router.TakeOver(takeBack: true));
+                break;
             case "osdHidden" when m.Value.ValueKind == JsonValueKind.Number && m.Value.TryGetInt32(out int seq) && seq == _osdSeq:
                 HideOsd();
                 break;
@@ -698,7 +720,7 @@ internal sealed partial class TrayApp
         window.Pane.Post(_writer.End());
     }
 
-    // Bottom centre of the work area of the monitor with the mouse pointer, above the taskbar.
+    // Bottom centre of the work area of the monitor with the mouse pointer, above the taskbar; a banner top centre.
     private void PlaceOsd()
     {
         if (_osd is not { } window || _osdSize.IsEmpty)
@@ -710,7 +732,7 @@ internal sealed partial class TrayApp
         int width = (int)Math.Ceiling(_osdSize.Width * scale);
         int height = (int)Math.Ceiling(_osdSize.Height * scale);
         int margin = (int)MathF.Round(OsdMarginDip * scale);
-        NativeUi.SetBounds(window.Handle, new Rectangle(area.Left + (area.Width - width) / 2, area.Bottom - margin - height, width, height));
+        NativeUi.SetBounds(window.Handle, new Rectangle(area.Left + (area.Width - width) / 2, _osdBanner ? area.Top + margin : area.Bottom - margin - height, width, height));
     }
 
     // The page faded out: cloak it but keep it painted, hide and suspend it after SuspendAfter, destroy it after

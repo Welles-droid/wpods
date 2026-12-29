@@ -62,6 +62,7 @@ internal sealed partial class TrayApp : ApplicationContext
     private readonly ConnectionManager _connections;
     private readonly NearbyService _nearby;
     private readonly SmartSwitch _smartSwitch;
+    private readonly SmartRouter _router;
     private readonly MicPipeline _mic;
     private readonly ConversationDucker _ducker;
     private readonly Mixer _mixer;
@@ -156,7 +157,9 @@ internal sealed partial class TrayApp : ApplicationContext
         mixer.Changed += () => MarkDirty(Dirty.Mixer);
         nearby.OffersChanged += () => MarkDirty(Dirty.Offers);
         nearby.NearbyChanged += () => MarkDirty(Dirty.Devices);
-        _smartSwitch = new SmartSwitch(settings, connections, nearby, new SmartRouter(settings, connections, keepAlive));
+        _router = new SmartRouter(settings, connections, keepAlive);
+        _router.Moved += (address, other) => _ui.Post(_ => ShowMoved(address, other), null);
+        _smartSwitch = new SmartSwitch(settings, connections, nearby, _router);
         _service.SetMultiDevice(_prefs.SmartSwitch);
         _smartSwitch.Requested += address => _ui.Post(_ => ConnectForPlayback(address), null);
         Program.ActivationRequested += () => _ui.Post(static s => ((TrayApp)s!).ShowMain(), this);

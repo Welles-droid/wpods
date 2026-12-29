@@ -12,6 +12,7 @@ namespace WPods.Core;
 internal sealed partial class SmartRouter
 {
     private const long ClaimMs = 15_000;
+    private const int ResumeMs = 20_000;
 
     private readonly SettingsStore _settings;
     private readonly LowLatencyKeepAlive _keepAlive;
@@ -25,6 +26,8 @@ internal sealed partial class SmartRouter
     private byte _sourceKind;
     private long _attachedAt;
     private int _takeOvers;
+    private string _otherName = "";
+    private long _pausedAt;
     private int _giveUps;
     private long _otherHeardAt;
     // Environment.TickCount64 until which a connect started by playback claims the AirPods; 0 = none.
@@ -40,6 +43,9 @@ internal sealed partial class SmartRouter
 
     /// <summary><see cref="CanTakeOver"/> may have changed. Raised on the read loop; handlers must not block.</summary>
     public event Action? Changed;
+
+    /// <summary>The AirPods moved to another device (its name, "" when unknown) or here (null). Not on the UI thread.</summary>
+    public event Action<ulong, string?>? Moved;
 
     /// <summary>The AirPods are connected here but another device has them.</summary>
     public bool CanTakeOver
@@ -62,8 +68,11 @@ internal sealed partial class SmartRouter
         }
     }
 
-    /// <summary>Takes the AirPods from the other device unless it is in a call. False = nothing done.</summary>
-    public bool TakeOver()
+    /// <summary>
+    /// Takes the AirPods from the other device unless it is in a call. <paramref name="takeBack"/>: the user undoes the
+    /// other device's takeover, what it paused here plays on. False = nothing done.
+    /// </summary>
+    public bool TakeOver(bool takeBack = false)
     {
         AapSession session;
         ulong[] others;
@@ -91,13 +100,35 @@ internal sealed partial class SmartRouter
         foreach (ulong other in others)
         {
             packets.Add(SmartRouting.MediaInfo(other, self, Environment.MachineName, playing: true));
-            packets.Add(SmartRouting.ShowMoved(other));
-            packets.Add(SmartRouting.Hijack(other));
+            if (takeBack)
+            {
+                packets.Add(SmartRouting.TakeBack(other));
+            }
+            else
+            {
+                packets.Add(SmartRouting.ShowMoved(other));
+                packets.Add(SmartRouting.Hijack(other));
+            }
         }
         Send(session, packets);
         _ = CheckPlayingAsync(session);
+        if (takeBack)
+        {
+            _ = ResumeAsync();
+        }
         Changed?.Invoke();
+        Moved?.Invoke(session.Address, null);
         return true;
+    }
+
+    // Once the stream runs again: plays on what GiveUp paused, if that was not long ago.
+    private async Task ResumeAsync()
+    {
+        await Task.Delay(1000).ConfigureAwait(false);
+        if (Environment.TickCount64 - Interlocked.Exchange(ref _pausedAt, 0) < ResumeMs)
+        {
+            Log.Info("route", $"resumed {wpn_media_resume_paused()} session(s) on this PC");
+        }
     }
 
     // Sending the ownership again makes the service restart the audio stream once more.
@@ -193,6 +224,7 @@ internal sealed partial class SmartRouter
                 Log.Info("route", "the AirPods play this PC");
                 _keepAlive.Suspend(false);
                 Changed?.Invoke();
+                Moved?.Invoke(_session?.Address ?? 0, null);
             }
             if (taken)
             {
@@ -204,6 +236,10 @@ internal sealed partial class SmartRouter
             lock (_lock)
             {
                 _otherHeardAt = Environment.TickCount64;
+            }
+            if (SmartRouting.DeviceName(p) is { Length: > 0 } name)
+            {
+                Volatile.Write(ref _otherName, name);
             }
             Log.Info("route", $"other device says: {SmartRouting.Describe(p)}");
             if (!SmartRouting.IsHijack(p))
@@ -293,12 +329,27 @@ internal sealed partial class SmartRouter
             if (DefaultOutputWatcher.wpn_audio_is_default_output(address) == 1)
             {
                 int paused = wpn_media_pause_all();
-                // The user moved on: a bud put back later must not resume it.
-                wpn_media_forget();
                 Log.Info("route", $"paused {paused} session(s) on this PC");
+                if (paused > 0)
+                {
+                    long at = Environment.TickCount64;
+                    Volatile.Write(ref _pausedAt, at);
+                    _ = ForgetAsync(at);
+                }
             }
         });
         Changed?.Invoke();
+        Moved?.Invoke(session.Address, Volatile.Read(ref _otherName));
+    }
+
+    // Not taken back in time: the user moved on, a bud put back later must not resume it.
+    private async Task ForgetAsync(long pausedAt)
+    {
+        await Task.Delay(ResumeMs).ConfigureAwait(false);
+        if (Interlocked.CompareExchange(ref _pausedAt, 0, pausedAt) == pausedAt)
+        {
+            wpn_media_forget();
+        }
     }
 
     private static void Send(AapSession session, List<byte[]> packets) => _ = Task.Run(async () =>
@@ -348,6 +399,9 @@ internal sealed partial class SmartRouter
 
     [LibraryImport("wpods_native.dll")]
     private static partial int wpn_media_pause_all();
+
+    [LibraryImport("wpods_native.dll")]
+    private static partial int wpn_media_resume_paused();
 
     [LibraryImport("wpods_native.dll")]
     private static partial void wpn_media_forget();

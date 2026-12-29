@@ -10,6 +10,7 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 - When this PC starts playing, it takes the AirPods over without reconnecting: about 2 seconds, 1 of them to ignore short notification sounds.
 - When the other device starts playing or asks for them, this PC gives them up at once and pauses its media.
 - Nothing is taken over while the AirPods report a call on the other device, or while they are not worn.
+- A banner at the top of the screen shows where the AirPods went. When they moved to the other device, its button takes them back and resumes what was paused.
 - Sound that was already playing never takes the AirPods back: this PC has to be quiet for 5 seconds and start again.
 
 ## How it works
@@ -23,6 +24,7 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 | Playback detection (`SmartSwitch.cs`, `PlaybackEdge.cs`) | Level of the default output, only while there is something to take over. |
 | VoiceMeeter (`VoiceMeeter.cs`) | VoiceMeeter opens the AirPods in exclusive mode, where Windows' meter reads 0. The level of the bus that plays on them is read through its Remote API instead. |
 | Low latency (`LowLatencyKeepAlive.cs`) | The keep-alive sound stops while the other device has the AirPods. |
+| Banner (`osd.tsx`, `TrayApp.Hotkeys.cs`) | The hotkey notification window, at the top of the screen, with a take back button. The device name comes from the other device's messages. |
 | Logs | Up to 100 MB per log. Each AirPods connection logs its length, who ended it and a summary; messages from the other device and sound on this PC are logged in plain text. |
 | Updates (`Updater.cs`) | Checks this fork's releases, so an original release never replaces it. |
 
