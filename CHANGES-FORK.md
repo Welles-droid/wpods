@@ -30,7 +30,7 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 
 ## Known problems
 
-The AirPods sometimes hang up on this PC about 30 seconds after connecting (reason `0x13` in `service.log`). Keeping Hands-Free open made it rarer; the rest of the cause is not known yet.
+The AirPods sometimes hang up on this PC about 30 seconds after connecting (reason `0x13` in `service.log`). Keeping Hands-Free open made it rarer; the rest of the cause is not known yet. WPods connects them again by itself.
 
 ## Tested
 

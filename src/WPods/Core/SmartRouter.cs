@@ -14,6 +14,12 @@ internal sealed partial class SmartRouter
     private const long ClaimMs = 15_000;
     private const int ResumeMs = 20_000;
 
+    // The sessions the AirPods end by themselves last this long; at most this many reconnects in a row.
+    private const int DropMinMs = 27_000;
+    private const int DropMaxMs = 37_000;
+    private const int MaxReconnects = 2;
+
+    private readonly ConnectionManager _connections;
     private readonly SettingsStore _settings;
     private readonly LowLatencyKeepAlive _keepAlive;
     private readonly Lock _lock = new();
@@ -26,6 +32,7 @@ internal sealed partial class SmartRouter
     private byte _sourceKind;
     private long _attachedAt;
     private int _takeOvers;
+    private int _reconnects;
     private string _otherName = "";
     private long _pausedAt;
     private int _giveUps;
@@ -35,11 +42,18 @@ internal sealed partial class SmartRouter
 
     public SmartRouter(SettingsStore settings, ConnectionManager connections, LowLatencyKeepAlive keepAlive)
     {
+        _connections = connections;
         _settings = settings;
         _keepAlive = keepAlive;
         connections.Attached += OnAttached;
         connections.Detached += OnDetached;
     }
+
+    /// <summary>
+    /// The AirPods hung up about 30 s after connecting, which they sometimes do with two devices: connect them again.
+    /// Not on the UI thread.
+    /// </summary>
+    public event Action<ulong>? Dropped;
 
     /// <summary><see cref="CanTakeOver"/> may have changed. Raised on the read loop; handlers must not block.</summary>
     public event Action? Changed;
@@ -181,6 +195,7 @@ internal sealed partial class SmartRouter
     private void OnDetached(AapSession session)
     {
         session.PacketReceived -= OnPacket;
+        bool dropped = false;
         lock (_lock)
         {
             if (_session == session)
@@ -188,12 +203,31 @@ internal sealed partial class SmartRouter
                 long now = Environment.TickCount64;
                 string heard = _otherHeardAt == 0 ? "never" : $"{(now - _otherHeardAt) / 1000.0:0.0} s ago";
                 Log.Info("route", $"session summary: {(now - _attachedAt) / 1000.0:0.0} s, other devices={_others.Count}, owned={_owns}, source={Mac.Format(_sourceAddress)} kind {_sourceKind}, last message from the other device={heard}, taken over {_takeOvers}x, given up {_giveUps}x, worn={session.State.PrimaryEar}/{session.State.SecondaryEar}");
+                long lived = now - _attachedAt;
+                dropped = lived is >= DropMinMs and <= DropMaxMs && _others.Count > 0 && _reconnects < MaxReconnects;
+                _reconnects = dropped ? _reconnects + 1 : lived > DropMaxMs ? 0 : _reconnects;
                 _session = null;
                 _others = [];
             }
         }
         _keepAlive.Suspend(false);
         Changed?.Invoke();
+        if (dropped)
+        {
+            _ = ReconnectAsync(session.Address);
+        }
+    }
+
+    private async Task ReconnectAsync(ulong address)
+    {
+        await Task.Delay(2500).ConfigureAwait(false);
+        if (!_settings.Ui.SmartSwitch || _connections.ShownSession is not null
+            || _connections.GetDevices().Find(d => d.Address == address) is not { LinkUp: false, Idle: not IdleReason.UserDisconnected })
+        {
+            return;
+        }
+        Log.Info("route", $"the AirPods hung up after about 30 s: connecting again ({_reconnects}/{MaxReconnects})");
+        Dropped?.Invoke(address);
     }
 
     private void OnPacket(ReadOnlySpan<byte> p)

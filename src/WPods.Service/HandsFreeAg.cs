@@ -118,6 +118,11 @@ internal sealed class HandsFreeAg
         {
             return (Error, AgEvent.None);
         }
+        if (upper.StartsWith("AT+XAPL=", StringComparison.Ordinal))
+        {
+            // Apple's accessory greeting: an Apple host names itself and its features (bit 1: battery reporting).
+            return ("\r\n+XAPL=iPhone,2\r\n" + Ok, AgEvent.None);
+        }
         if (upper == "AT+COPS?")
         {
             return ("\r\n+COPS: 0\r\n" + Ok, AgEvent.None);
