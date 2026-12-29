@@ -33,6 +33,8 @@ internal sealed partial class SmartSwitch
     // Under _lock.
     private bool _running;
     private bool _meterFailed;
+    private bool _heard;
+    private long _heardLogAt;
 
     public SmartSwitch(SettingsStore settings, ConnectionManager connections, NearbyService nearby, SmartRouter router)
     {
@@ -94,7 +96,16 @@ internal sealed partial class SmartSwitch
             }
             // Connected on both devices: nothing to reconnect, so a wrong guess costs less and 1 s is enough.
             linked = _router.CanTakeOver;
-            bool started = _edge.Sample((hr >= 0 && peak > AudiblePeak) || VoiceMeeter.Peak() > AudiblePeak, Environment.TickCount64, linked ? 2 : PlaybackEdge.StartSamples);
+            float mixer = VoiceMeeter.Peak();
+            bool audible = (hr >= 0 && peak > AudiblePeak) || mixer > AudiblePeak;
+            long now = Environment.TickCount64;
+            if (audible && !_heard && now >= _heardLogAt)
+            {
+                _heardLogAt = now + 5_000;
+                Log.Info("switch", $"sound on this PC (Windows {peak:0.0000}, VoiceMeeter {mixer:0.0000}), {(_edge.Armed ? "counting" : "ignored: this PC was not quiet for 5 s before")}");
+            }
+            _heard = audible;
+            bool started = _edge.Sample(audible, Environment.TickCount64, linked ? 2 : PlaybackEdge.StartSamples);
             linked &= started;
             if (started && !linked)
             {

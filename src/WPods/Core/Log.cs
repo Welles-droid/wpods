@@ -21,7 +21,7 @@ internal static class Log
 
     private readonly record struct Entry(long UtcTicks, int Thread, Level Level, string Category, string Message);
 
-    private const long MaxBytes = 10L * 1024 * 1024;
+    private const long MaxBytes = 100L * 1024 * 1024;
     private const int WriteIntervalMs = 500;
 
     private static readonly ConcurrentQueue<Entry> Queue = new();

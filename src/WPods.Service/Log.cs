@@ -5,12 +5,12 @@ using System.Text;
 namespace WPods.Service;
 
 /// <summary>
-/// The service log, one file capped at 500 MB. Callers only enqueue and a background thread writes in batches, so
+/// The service log, one file capped at 100 MB. Callers only enqueue and a background thread writes in batches, so
 /// logging never slows the radio; it never throws, an unwritable file drops the entries.
 /// </summary>
 internal static class Log
 {
-    private const long MaxBytes = 20L * 1024 * 1024;
+    private const long MaxBytes = 100L * 1024 * 1024;
     private const int WriteIntervalMs = 200;
 
     private readonly record struct Entry(long UtcTicks, string Level, string Area, string Text);

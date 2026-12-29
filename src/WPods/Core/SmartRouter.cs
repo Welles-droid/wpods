@@ -23,6 +23,10 @@ internal sealed partial class SmartRouter
     private bool _owns = true;
     private ulong _sourceAddress;
     private byte _sourceKind;
+    private long _attachedAt;
+    private int _takeOvers;
+    private int _giveUps;
+    private long _otherHeardAt;
     // Environment.TickCount64 until which a connect started by playback claims the AirPods; 0 = none.
     private long _claimUntil;
 
@@ -79,6 +83,7 @@ internal sealed partial class SmartRouter
             others = [.. _others];
             self = _self;
             _owns = true;
+            _takeOvers++;
         }
         Log.Info("route", "taking over without reconnecting");
         _keepAlive.Suspend(false);
@@ -128,6 +133,10 @@ internal sealed partial class SmartRouter
             _owns = true;
             _sourceAddress = 0;
             _sourceKind = 0;
+            _attachedAt = Environment.TickCount64;
+            _takeOvers = 0;
+            _giveUps = 0;
+            _otherHeardAt = 0;
         }
         if (_settings.Ui.SmartSwitch)
         {
@@ -145,6 +154,9 @@ internal sealed partial class SmartRouter
         {
             if (_session == session)
             {
+                long now = Environment.TickCount64;
+                string heard = _otherHeardAt == 0 ? "never" : $"{(now - _otherHeardAt) / 1000.0:0.0} s ago";
+                Log.Info("route", $"session summary: {(now - _attachedAt) / 1000.0:0.0} s, other devices={_others.Count}, owned={_owns}, source={Mac.Format(_sourceAddress)} kind {_sourceKind}, last message from the other device={heard}, taken over {_takeOvers}x, given up {_giveUps}x, worn={session.State.PrimaryEar}/{session.State.SecondaryEar}");
                 _session = null;
                 _others = [];
             }
@@ -187,8 +199,17 @@ internal sealed partial class SmartRouter
                 GiveUp($"{Mac.Format(source.Address)} plays (kind {source.Kind})");
             }
         }
-        else if (SmartRouting.IsHijack(p))
+        else if (p[4] == 0x11)
         {
+            lock (_lock)
+            {
+                _otherHeardAt = Environment.TickCount64;
+            }
+            Log.Info("route", $"other device says: {SmartRouting.Describe(p)}");
+            if (!SmartRouting.IsHijack(p))
+            {
+                return;
+            }
             GiveUp("the other device asked for the AirPods");
         }
         else if (p[4] == 0x09 && p[6] == Aap.OwnsConnectionId)
@@ -255,6 +276,7 @@ internal sealed partial class SmartRouter
                 return;
             }
             _owns = false;
+            _giveUps++;
             session = _session;
         }
         if (session is null)

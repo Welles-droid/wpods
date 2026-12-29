@@ -35,6 +35,18 @@ internal static class SmartRouting
     public static bool IsHijack(ReadOnlySpan<byte> p) =>
         p.Length > 14 && p[4] == 0x11 && p[5] == 0 && p.IndexOf("audioRoutingSetOwnershipToFalse\u0001"u8) >= 0;
 
+    /// <summary>A relayed message as readable text for the log: letters and digits as they are, other bytes as hex.</summary>
+    public static string Describe(ReadOnlySpan<byte> p)
+    {
+        var text = new StringBuilder();
+        for (int i = 15; i < p.Length; i++)
+        {
+            byte b = p[i];
+            _ = b is >= 0x20 and < 0x7F ? text.Append((char)b) : text.Append('<').Append(b.ToString("X2")).Append('>');
+        }
+        return text.ToString();
+    }
+
     /// <summary>0x2E: u8, u8, count, then per device address and two info bytes.</summary>
     public static List<ulong>? ConnectedDevices(ReadOnlySpan<byte> p)
     {

@@ -15,6 +15,9 @@ internal sealed class PlaybackEdge
     private bool _armed;
     private int _loud;
 
+    /// <summary>It was quiet long enough: the next start counts.</summary>
+    public bool Armed => _armed;
+
     /// <summary>True once per start.</summary>
     public bool Sample(bool audible, long now, int startSamples = StartSamples)
     {

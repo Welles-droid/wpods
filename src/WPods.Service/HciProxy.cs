@@ -994,7 +994,8 @@ internal sealed partial class HciProxy
                         Monitor.PulseAll(_gate);
                         if (!link.Le)
                         {
-                            Log.Info("hci", $"ACL link 0x{handle:X3} to {link.Address:X12} closed, reason 0x{e[5]:X2}");
+                            Log.Info("hci", $"ACL link 0x{handle:X3} to {link.Address:X12} closed, reason 0x{e[5]:X2} ({DisconnectReason(e[5])}) after {(Environment.TickCount64 - link.OpenedAt) / 1000.0:0.0} s"
+                                + (link.AapDevice ? $"; two devices={MultiDevice}, Hands-Free session={link.Decline?.Gateway?.Connected == true}, stream={link.Avdtp?.Streaming == true}, Windows streaming={link.Avdtp?.WindowsStreaming == true}, held={link.A2dpAway}" : ""));
                             AclChanged?.Invoke(link.Address);
                         }
                         EndVoiceOnLinkLossLocked(link);
@@ -1725,6 +1726,15 @@ internal sealed partial class HciProxy
         }
     }
 
+    private static string DisconnectReason(byte reason) => reason switch
+    {
+        0x08 => "out of range or no answer",
+        0x13 => "the other side hung up",
+        0x14 or 0x15 => "the other side turned off",
+        0x16 => "this PC hung up",
+        _ => "other",
+    };
+
     private Link? FindLinkLocked(ulong address)
     {
         foreach (Link link in _links.Values)
@@ -1850,6 +1860,7 @@ internal sealed partial class HciProxy
         public ulong Address { get; } = address;
         public bool Le { get; } = le;
         public bool Encrypted;
+        public long OpenedAt { get; } = Environment.TickCount64;
         /// <summary>Call audio (SCO/eSCO) is being set up or is up on this link.</summary>
         public bool CallAudio;
         /// <summary>The app's last mic write was START (the AirPods' mic streams over AAP).</summary>

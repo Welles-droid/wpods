@@ -17,19 +17,24 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 | Part | Change |
 | --- | --- |
 | Device ID (`HostIdentity.cs`) | AirPods keep a second device only for hosts whose Bluetooth Device ID names Apple. The service changes the vendor in Windows' answer from Microsoft (`0006`) to Apple (`004C`), only on links to AirPods and only while the setting is on. |
-| Hands-Free (`HciProxy.Voice.cs`) | AirPods hang up after 30 seconds on such a host if it refuses Hands-Free. The service keeps its own Hands-Free session open, without call audio. Windows' Hands-Free stays off. |
+| Hands-Free (`HciProxy.Voice.cs`) | AirPods tend to hang up after 30 seconds on such a host if it refuses Hands-Free. The service keeps its own Hands-Free session open, without call audio. Windows' Hands-Free stays off. |
 | Audio stream (`HciProxy.Avdtp.cs`) | AirPods suspend this PC's stream when they play the other device, after which Windows sends nothing more. The service answers the suspend itself, drops the audio meanwhile, and starts the stream again on takeover. |
 | Routing (`SmartRouting.cs`, `SmartRouter.cs`) | Ownership and the messages between the connected devices (AAP `0x06`, `0x0E`, `0x10`, `0x11`, `0x2E`). |
 | Playback detection (`SmartSwitch.cs`, `PlaybackEdge.cs`) | Level of the default output, only while there is something to take over. |
 | VoiceMeeter (`VoiceMeeter.cs`) | VoiceMeeter opens the AirPods in exclusive mode, where Windows' meter reads 0. The level of the bus that plays on them is read through its Remote API instead. |
 | Low latency (`LowLatencyKeepAlive.cs`) | The keep-alive sound stops while the other device has the AirPods. |
+| Logs | Up to 100 MB per log. Each AirPods connection logs its length, who ended it and a summary; messages from the other device and sound on this PC are logged in plain text. |
 | Updates (`Updater.cs`) | Checks this fork's releases, so an original release never replaces it. |
+
+## Known problems
+
+The AirPods sometimes hang up on this PC about 30 seconds after connecting (reason `0x13` in `service.log`). Keeping Hands-Free open made it rarer; the rest of the cause is not known yet.
 
 ## Tested
 
 AirPods Pro 3, iPhone, Windows 11, TP-Link USB adapter (`2357:0604`), VoiceMeeter Potato:
 
-- Both devices stay connected.
+- Both devices stay connected for minutes at a time, apart from the known problem above.
 - iPhone to PC: 1.9 seconds from the start of the sound to the AirPods playing it. PC to iPhone: about 0.6 seconds.
 
 Not tested yet: calls on the other device, pausing media players on this PC, sleep and restart, other AirPods models.
