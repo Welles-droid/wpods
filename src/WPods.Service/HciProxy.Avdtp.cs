@@ -348,6 +348,7 @@ internal sealed partial class HciProxy
         }
         link.A2dpAway = false;
         link.A2dpHeld = false;
+        link.TakingOver = false;
         if (link.Avdtp is { } a)
         {
             a.Streaming = true;
@@ -371,14 +372,58 @@ internal sealed partial class HciProxy
 
     // The app takes the AirPods from their other device (AAP ownership 0x06 = 1): they play a stream that was already open
     // only once it starts again. After a pause, in which the other device lets go.
-    private static bool IsTakeOver(ReadOnlySpan<byte> p) =>
-        p.Length >= 8 && p[0] == 0x04 && p[2] == 0x04 && p[4] == 0x09 && p[5] == 0 && p[6] == 0x06 && p[7] == 0x01;
+    private static bool IsOwnership(ReadOnlySpan<byte> p, byte value) =>
+        p.Length >= 8 && p[0] == 0x04 && p[2] == 0x04 && p[4] == 0x09 && p[5] == 0 && p[6] == 0x06 && p[7] == value;
+
+    // The app gives the AirPods to their other device (ownership 0). They do not always suspend this PC's stream
+    // themselves, and as long as it is open, even silent (a mixer never closes it), the other device cannot play.
+    private void GiveUpA2dp(Link link)
+    {
+        lock (_gate)
+        {
+            link.TakingOver = false;
+            if (!MultiDevice || link.A2dpHeld || link.CallAudio || link.Voice is not null
+                || !_links.TryGetValue(link.Handle, out Link? current) || current != link
+                || link.Avdtp is not { Streaming: true, WindowsStreaming: true, Seid: > 0, OwnLabel: < 0 } a)
+            {
+                return;
+            }
+            Log.Info("a2dp", $"{link.Address:X12}: given up: suspending the stream");
+            link.A2dpAway = true;
+            link.A2dpHeld = true;
+            SendOwnAvdtpLocked(link, a, AvdtpSuspend);
+        }
+    }
+
+    // Only the app takes the AirPods back: without it the stream must not stay held.
+    private async Task ReleaseA2dpWithoutAppAsync(Link link)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+        lock (_gate)
+        {
+            if (link.A2dpAway && link.Aap is null && _links.TryGetValue(link.Handle, out Link? current) && current == link
+                && link.Avdtp is { WindowsStreaming: true, OwnLabel: < 0 } a)
+            {
+                Log.Info("a2dp", $"{link.Address:X12}: the app is gone: starting the held stream");
+                SendOwnAvdtpLocked(link, a, AvdtpStart);
+            }
+        }
+    }
 
     private async Task RestartA2dpAfterTakeOverAsync(Link link)
     {
+        lock (_gate)
+        {
+            link.TakingOver = true;
+        }
         await Task.Delay(300).ConfigureAwait(false);
         lock (_gate)
         {
+            if (!link.TakingOver)
+            {
+                // Given up again meanwhile.
+                return;
+            }
             if (_links.TryGetValue(link.Handle, out Link? held) && held == link && link.A2dpAway
                 && link.Avdtp is { WindowsStreaming: true, OwnLabel: < 0 } away)
             {

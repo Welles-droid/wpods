@@ -246,7 +246,7 @@ internal sealed partial class SmartRouter
             {
                 return;
             }
-            GiveUp("the other device asked for the AirPods");
+            GiveUp("the other device asked for the AirPods", asked: true);
         }
         else if (p[4] == 0x09 && p[6] == Aap.OwnsConnectionId)
         {
@@ -265,6 +265,7 @@ internal sealed partial class SmartRouter
         ulong self;
         bool owns;
         bool claim;
+        bool alone;
         lock (_lock)
         {
             self = _self;
@@ -273,7 +274,8 @@ internal sealed partial class SmartRouter
             _others = others;
             session = _session;
             // Alone again: nobody else can have them.
-            _owns |= others.Count == 0;
+            alone = others.Count == 0 && !_owns;
+            _owns |= alone;
             // Another device was there first: it keeps them until this PC plays.
             _owns &= others.Count == 0 || added.Count < others.Count || (_sourceAddress == self && _sourceKind != 0);
             owns = _owns;
@@ -291,6 +293,12 @@ internal sealed partial class SmartRouter
             }
             Send(session, packets);
         }
+        if (alone && session is not null)
+        {
+            // Starts the stream the service held for the other device.
+            Log.Info("route", "the other device is gone: the AirPods are this PC's again");
+            Send(session, [SmartRouting.Owns(true)]);
+        }
         if (owns)
         {
             _keepAlive.Suspend(false);
@@ -302,13 +310,23 @@ internal sealed partial class SmartRouter
         }
     }
 
-    private void GiveUp(string why)
+    private void GiveUp(string why, bool asked = false)
     {
         AapSession? session;
         lock (_lock)
         {
-            if (!_owns || _others.Count == 0)
+            if (_others.Count == 0)
             {
+                return;
+            }
+            if (!_owns)
+            {
+                if (_session is { } again && asked)
+                {
+                    // It cannot play yet: answered again, which also makes sure this PC's stream is suspended.
+                    Log.Info("route", $"already given up, answering again: {why}");
+                    Send(again, [SmartRouting.Owns(false)]);
+                }
                 return;
             }
             _owns = false;

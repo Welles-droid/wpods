@@ -726,7 +726,11 @@ internal sealed partial class HciProxy
     /// <summary>Sends one AAP packet; false when the channel is no longer open.</summary>
     public bool Send(AapChannel ch, ReadOnlySpan<byte> packet)
     {
-        if (IsTakeOver(packet))
+        if (IsOwnership(packet, 0x00))
+        {
+            GiveUpA2dp(ch.Link);
+        }
+        if (IsOwnership(packet, 0x01))
         {
             _ = RestartA2dpAfterTakeOverAsync(ch.Link);
         }
@@ -829,6 +833,7 @@ internal sealed partial class HciProxy
     /// <summary>Closes the channel for the app, disconnecting it at the AirPods if the link is still up.</summary>
     public void Close(AapChannel ch)
     {
+        _ = ReleaseA2dpWithoutAppAsync(ch.Link);
         lock (_gate)
         {
             if (ch.Link.Voice?.Owner == ch || ch.Link.VoiceWanted == ch)
@@ -1333,7 +1338,7 @@ internal sealed partial class HciProxy
             if (pdu.Length == 17 && pdu[4] == 0x04 && pdu[6] == 0x04 && pdu[8] == 0x0E && pdu[9] == 0x00)
             {
                 // They say they play this PC's media: whatever became of our START, it must not stay silent.
-                if (link.A2dpAway && (pdu[16] & 0x02) != 0 && ReadAddress(pdu.AsSpan(10)) == _localAddress)
+                if (link.A2dpAway && link.TakingOver && (pdu[16] & 0x02) != 0 && ReadAddress(pdu.AsSpan(10)) == _localAddress)
                 {
                     EndA2dpAwayLocked(link, "the AirPods play this PC");
                 }
@@ -1908,6 +1913,8 @@ internal sealed partial class HciProxy
         public bool A2dpHeld;
         /// <summary>Held because the AirPods play their other device; Windows still believes it streams.</summary>
         public bool A2dpAway;
+        /// <summary>The app took the AirPods and they do not play this PC yet.</summary>
+        public bool TakingOver;
         /// <summary>The hold only restarts the stream after the AirPods' mic stopped: released once SUSPEND is done.</summary>
         public bool A2dpRestart;
         public bool DroppingPdu;
