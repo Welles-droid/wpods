@@ -37,6 +37,18 @@ internal static unsafe partial class VoiceMeeter
         }
     }
 
+    /// <summary>A bus plays on the AirPods (as of the last <see cref="Peak"/>).</summary>
+    public static bool PlaysOnAirPods
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return s_bus >= 0;
+            }
+        }
+    }
+
     /// <summary>Peak (1 = full scale) sent to the AirPods; 0 without VoiceMeeter or without such a bus.</summary>
     public static float Peak()
     {

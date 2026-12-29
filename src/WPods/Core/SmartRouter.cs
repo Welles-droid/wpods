@@ -342,22 +342,47 @@ internal sealed partial class SmartRouter
         _keepAlive.Suspend(true);
         Send(session, [SmartRouting.Owns(false)]);
         ulong address = session.Address;
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            if (DefaultOutputWatcher.wpn_audio_is_default_output(address) == 1)
-            {
-                int paused = wpn_media_pause_all();
-                Log.Info("route", $"paused {paused} session(s) on this PC");
-                if (paused > 0)
-                {
-                    long at = Environment.TickCount64;
-                    Volatile.Write(ref _pausedAt, at);
-                    _ = ForgetAsync(at);
-                }
-            }
-        });
+        _ = PauseIfPlayingAsync(address);
         Changed?.Invoke();
         Moved?.Invoke(session.Address, Volatile.Read(ref _otherName));
+    }
+
+    // Players that share an account (Spotify) stop here by themselves when the other device starts, and a pause sent then
+    // would reach the other device: only what still sounds after a moment is paused.
+    private async Task PauseIfPlayingAsync(ulong address)
+    {
+        await Task.Delay(1500).ConfigureAwait(false);
+        lock (_lock)
+        {
+            if (_owns || _session?.Address != address)
+            {
+                return;
+            }
+        }
+        if (DefaultOutputWatcher.wpn_audio_is_default_output(address) != 1 && !VoiceMeeter.PlaysOnAirPods)
+        {
+            Log.Info("route", "not pausing: this PC's sound does not go to the AirPods");
+            return;
+        }
+        int audible = 0;
+        for (int i = 0; i < 5; i++)
+        {
+            audible += SmartSwitch.IsAudible() ? 1 : 0;
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+        if (audible < 2)
+        {
+            Log.Info("route", "nothing plays on this PC any more, nothing to pause");
+            return;
+        }
+        int paused = wpn_media_pause_all();
+        Log.Info("route", $"paused {paused} session(s) on this PC");
+        if (paused > 0)
+        {
+            long at = Environment.TickCount64;
+            Volatile.Write(ref _pausedAt, at);
+            _ = ForgetAsync(at);
+        }
     }
 
     // Not taken back in time: the user moved on, a bud put back later must not resume it.

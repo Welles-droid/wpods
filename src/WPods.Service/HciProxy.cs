@@ -921,6 +921,9 @@ internal sealed partial class HciProxy
                 Log.Warn("hci", $"controller hardware error 0x{(e.Length >= 3 ? e[2] : 0):X2}");
                 RaiseTrouble("hardware error");
                 break;
+            case 0x14 when e.Length >= 8 && e[2] == 0:
+                OnModeChangeLocked(BinaryPrimitives.ReadUInt16LittleEndian(e.AsSpan(3)) & 0x0FFF, e[5], BinaryPrimitives.ReadUInt16LittleEndian(e.AsSpan(6)));
+                break;
             case 0x0F when e.Length >= 6 && e[2] != 0 && BinaryPrimitives.ReadUInt16LittleEndian(e.AsSpan(4)) is 0x0428 or 0x043D or 0x0429 or 0x043E:
                 // Windows' call audio setup or accept failed at once (the status names no link).
                 foreach (Link link in _links.Values)
@@ -1915,6 +1918,9 @@ internal sealed partial class HciProxy
         public bool A2dpAway;
         /// <summary>The app took the AirPods and they do not play this PC yet.</summary>
         public bool TakingOver;
+        /// <summary>Power saving (sniff mode): the slots between two contacts, 0 = active.</summary>
+        public int SniffSlots;
+        public long WokenAt;
         /// <summary>The hold only restarts the stream after the AirPods' mic stopped: released once SUSPEND is done.</summary>
         public bool A2dpRestart;
         public bool DroppingPdu;

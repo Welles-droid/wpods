@@ -304,6 +304,10 @@ internal sealed partial class HciProxy
     private void SendOwnAvdtpLocked(Link link, AvdtpState a, byte signal)
     {
         // A label Windows is unlikely to use next, so its answer is told apart from Windows' own.
+        if (signal == AvdtpStart)
+        {
+            WakeLocked(link);
+        }
         a.OwnLabel = (a.LastWindowsLabel + 8) & 0x0F;
         int sent = ++a.OwnSent;
         Log.Info("a2dp", $"{link.Address:X12}: our AVDTP {(signal == AvdtpSuspend ? "SUSPEND" : "START")} for SEID {a.Seid}");
@@ -340,7 +344,7 @@ internal sealed partial class HciProxy
     }
 
     // Windows' audio goes to the AirPods again after they played their other device.
-    private static void EndA2dpAwayLocked(Link link, string why)
+    private void EndA2dpAwayLocked(Link link, string why)
     {
         if (!link.A2dpAway)
         {
@@ -353,6 +357,7 @@ internal sealed partial class HciProxy
         {
             a.Streaming = true;
         }
+        WakeLocked(link);
         Log.Info("a2dp", $"{link.Address:X12}: Windows' audio goes to the AirPods again ({why})");
     }
 
@@ -372,6 +377,35 @@ internal sealed partial class HciProxy
 
     // The app takes the AirPods from their other device (AAP ownership 0x06 = 1): they play a stream that was already open
     // only once it starts again. After a pause, in which the other device lets go.
+    // Mode_Change: AirPods that play their other device put this link into sniff mode, with contact about twice a second.
+    private void OnModeChangeLocked(int handle, byte mode, int slots)
+    {
+        if (!_links.TryGetValue(handle, out Link? link) || !link.AapDevice)
+        {
+            return;
+        }
+        link.SniffSlots = mode == 0x02 ? slots : 0;
+        Log.Info("hci", $"{link.Address:X12}: {(link.SniffSlots == 0 ? $"active (mode {mode})" : $"power saving, contact every {slots * 0.625:0} ms")}, playing this PC={link.Avdtp?.Streaming == true && !link.A2dpAway}");
+        if (link.SniffSlots != 0 && link.Avdtp is { Streaming: true, WindowsStreaming: true } && !link.A2dpAway)
+        {
+            WakeLocked(link);
+        }
+    }
+
+    // Windows wakes a link before its own START, but does not know of ours: audio over a link in sniff mode is only noise.
+    private void WakeLocked(Link link)
+    {
+        long now = Environment.TickCount64;
+        if (link.SniffSlots == 0 || now - link.WokenAt < 500)
+        {
+            return;
+        }
+        link.WokenAt = now;
+        Log.Info("hci", $"{link.Address:X12}: waking the link");
+        // Exit_Sniff_Mode.
+        SendOwnCommandLocked([0x04, 0x08, 0x02, (byte)link.Handle, (byte)(link.Handle >> 8)]);
+    }
+
     private static bool IsOwnership(ReadOnlySpan<byte> p, byte value) =>
         p.Length >= 8 && p[0] == 0x04 && p[2] == 0x04 && p[4] == 0x09 && p[5] == 0 && p[6] == 0x06 && p[7] == value;
 
@@ -415,6 +449,7 @@ internal sealed partial class HciProxy
         lock (_gate)
         {
             link.TakingOver = true;
+            WakeLocked(link);
         }
         await Task.Delay(300).ConfigureAwait(false);
         lock (_gate)
