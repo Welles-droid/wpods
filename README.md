@@ -3,6 +3,9 @@
 
 <h1 align="center">WPods</h1>
 
+> [!IMPORTANT]
+> This is a modified fork of [FPNDev/wpods](https://github.com/FPNDev/wpods) that adds **automatic switching**: AirPods stay connected to this PC and your iPhone, iPad or Mac at once and follow whichever starts playing. See [Changes in this fork](CHANGES-FORK.md). The download links below lead to the original WPods, which does not have it; build this fork with `build.ps1`.
+
 <p align="center">A free, open-source app that brings your AirPods' features to Windows 10 and 11.</p>
 
 <div align="center">
@@ -167,6 +170,7 @@ For the app:
 
 - Closing the window keeps WPods in the tray. Tray menu: Open WPods, Start with Windows, Quit WPods.
 - When your AirPods are near and connected to another device, a popup shows their picture, name and battery with Connect and Not now.
+- **Automatic switching** (off by default, in Windows settings): your AirPods stay connected to this PC and your other Apple device at once. When this PC starts playing, WPods takes over the AirPods you're wearing; when the other device plays, it gives them back. It never interrupts a call. See [Changes in this fork](CHANGES-FORK.md).
 - Already connected to this PC? Opening the case with an AirPod inside shows the battery for up to 12 seconds. You can turn this off with **AirPods case popup** in Windows settings.
 - If Windows connects your AirPods while the popup is open, it shows their battery for up to 12 seconds. **Open WPods** (or **Ctrl+O** while the popup has focus) opens the app.
 - Several pairs nearby? You get a "Connect AirPods?" list. Press Esc to dismiss.
