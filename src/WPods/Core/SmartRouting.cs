@@ -79,6 +79,30 @@ internal static class SmartRouting
         return list;
     }
 
+    /// <summary>
+    /// Addresses in 0x2E whose device is ready for messages: first info byte 02 (00 = only just connected, 01 = opening).
+    /// </summary>
+    public static List<ulong> ReadyDevices(ReadOnlySpan<byte> p)
+    {
+        var list = new List<ulong>();
+        for (int i = 0, at = 9; i < p[8] && at + 8 <= p.Length; i++, at += 8)
+        {
+            if (p[at + 6] == 0x02)
+            {
+                list.Add(BinaryPrimitives.ReadUInt64BigEndian([0, 0, .. p.Slice(at, 6)]));
+            }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// The sender plays media: streaming state YES with the full audio category (301). System sounds and the moment
+    /// after losing the AirPods come with category 100.
+    /// </summary>
+    public static bool IsPlaying(ReadOnlySpan<byte> p) =>
+        p.Length > 14 && p[4] == 0x11 && p[5] == 0 && p.IndexOf("treamingStateCYES"u8) >= 0
+        && p.IndexOf("otherDeviceAudioCategory1-"u8) >= 0;
+
     /// <summary>0x0E: who plays through the AirPods (address reversed) and what: bit 0 call, bit 1 media.</summary>
     public static (ulong Address, byte Kind)? AudioSource(ReadOnlySpan<byte> p) =>
         p.Length == 13 && p[4] == 0x0E && p[5] == 0

@@ -12,6 +12,7 @@ namespace WPods.Core;
 internal sealed partial class SmartRouter
 {
     private const long ClaimMs = 15_000;
+    private const long TakeOverSettleMs = 2_500;
     private const int ResumeMs = 20_000;
 
     // The sessions the AirPods end by themselves last this long; at most this many reconnects in a row.
@@ -26,6 +27,8 @@ internal sealed partial class SmartRouter
     // Under _lock.
     private AapSession? _session;
     private List<ulong> _others = [];
+    private List<ulong> _ready = [];
+    private long _tookOverAt;
     private ulong _self;
     private bool _owns = true;
     private ulong _sourceAddress;
@@ -106,6 +109,7 @@ internal sealed partial class SmartRouter
             others = [.. _others];
             self = _self;
             _owns = true;
+            _tookOverAt = Environment.TickCount64;
             _takeOvers++;
         }
         Log.Info("route", "taking over without reconnecting");
@@ -179,6 +183,8 @@ internal sealed partial class SmartRouter
             _sourceAddress = 0;
             _sourceKind = 0;
             _attachedAt = Environment.TickCount64;
+            _ready = [];
+            _tookOverAt = 0;
             _takeOvers = 0;
             _giveUps = 0;
             _otherHeardAt = 0;
@@ -238,7 +244,7 @@ internal sealed partial class SmartRouter
         }
         if (SmartRouting.ConnectedDevices(p) is { } devices)
         {
-            OnDevices(devices);
+            OnDevices(devices, SmartRouting.ReadyDevices(p));
         }
         else if (SmartRouting.AudioSource(p) is { } source)
         {
@@ -278,6 +284,16 @@ internal sealed partial class SmartRouter
             Log.Info("route", $"other device says: {SmartRouting.Describe(p)}");
             if (!SmartRouting.IsHijack(p))
             {
+                bool blocked;
+                lock (_lock)
+                {
+                    // Not what it sent before it noticed this PC's takeover.
+                    blocked = SmartRouting.IsPlaying(p) && _sourceAddress == _self && Environment.TickCount64 - _tookOverAt > TakeOverSettleMs;
+                }
+                if (blocked)
+                {
+                    GiveUp("the other device started playing", asked: true);
+                }
                 return;
             }
             GiveUp("the other device asked for the AirPods", asked: true);
@@ -292,9 +308,10 @@ internal sealed partial class SmartRouter
         }
     }
 
-    private void OnDevices(List<ulong> devices)
+    private void OnDevices(List<ulong> devices, List<ulong> ready)
     {
         List<ulong> added;
+        List<ulong> introduce;
         AapSession? session;
         ulong self;
         bool owns;
@@ -305,6 +322,9 @@ internal sealed partial class SmartRouter
             self = _self;
             List<ulong> others = devices.FindAll(d => d != self);
             added = others.FindAll(d => !_others.Contains(d));
+            // One that was not ready for messages yet missed the introduction: AirPods then tend to hang up.
+            introduce = others.FindAll(d => added.Contains(d) || (ready.Contains(d) && !_ready.Contains(d)));
+            _ready = ready;
             _others = others;
             session = _session;
             // Alone again: nobody else can have them.
@@ -317,10 +337,11 @@ internal sealed partial class SmartRouter
             _claimUntil = others.Count > 0 ? 0 : _claimUntil;
         }
         Log.Info("route", $"connected devices: {string.Join(", ", devices.Select(Mac.Format))}");
-        if (session is not null && self != 0 && added.Count > 0)
+        if (session is not null && self != 0 && introduce.Count > 0)
         {
+            Log.Info("route", $"introducing this PC to {string.Join(", ", introduce.Select(d => $"{Mac.Format(d)}{(ready.Contains(d) ? "" : " (not ready yet)")}"))}");
             List<byte[]> packets = [];
-            foreach (ulong other in added)
+            foreach (ulong other in introduce)
             {
                 packets.Add(SmartRouting.MediaInfo(other, self, Environment.MachineName, playing: false));
                 packets.Add(SmartRouting.NewDevice(other, self, Environment.MachineName));
