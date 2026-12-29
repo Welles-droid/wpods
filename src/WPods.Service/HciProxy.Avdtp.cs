@@ -19,6 +19,9 @@ internal sealed partial class HciProxy
     private const byte AvdtpSetConfiguration = 0x03;
     private static readonly TimeSpan AvdtpAnswerTimeout = TimeSpan.FromSeconds(1);
 
+    /// <summary>AirPods see an Apple Device ID, so they stay connected to a second device.</summary>
+    public volatile bool MultiDevice;
+
     /// <summary>
     /// Windows' ACL OUT transfer: notes its AVDTP channels and stream state; true when it must not reach the radio (held
     /// media, or a START/SUSPEND answered here), in which case Windows gets it completed as sent.
@@ -27,6 +30,10 @@ internal sealed partial class HciProxy
     {
         lock (_gate)
         {
+            if (MultiDevice && HostIdentity.Rewrite(packets, h => _links.TryGetValue(h, out Link? l) && l.AapDevice) is { } vendor)
+            {
+                Log.Info("hci", $"Device ID answer to the AirPods: vendor {vendor:X4} -> 004C");
+            }
             bool drop = true;
             bool any = false;
             ForEachPacket(packets, (handle, pb, payload) =>
@@ -86,6 +93,13 @@ internal sealed partial class HciProxy
         if (signal is AvdtpSetConfiguration or AvdtpOpen or AvdtpStart or AvdtpSuspend && data.Length >= 3)
         {
             a.Seid = (byte)(data[2] >> 2);
+        }
+        if (signal == AvdtpStart && link.A2dpAway)
+        {
+            // Windows starts playing anew: let it, the AirPods decide.
+            Log.Info("a2dp", $"{link.Address:X12}: Windows starts its stream: hold ended");
+            link.A2dpAway = false;
+            link.A2dpHeld = false;
         }
         switch (signal)
         {
@@ -185,6 +199,11 @@ internal sealed partial class HciProxy
         {
             // A new signaling channel starts a new stream session; no answer ends a restart of the old one any more.
             link.Avdtp = new AvdtpState { SignalLocal = local, SignalRemote = remote };
+            if (link.A2dpAway)
+            {
+                link.A2dpAway = false;
+                link.A2dpHeld = false;
+            }
             EndA2dpRestartLocked(link);
             Log.Info("a2dp", $"{link.Address:X12}: AVDTP signaling 0x{local:X4}/0x{remote:X4}");
             return;
@@ -194,6 +213,33 @@ internal sealed partial class HciProxy
     }
 
     // An inbound AVDTP response to our own SUSPEND or START: never reaches Windows.
+    // On two devices the AirPods suspend the stream of the one they stop playing. Windows would take that as the end of
+    // its stream and send nothing more, even once they play it again, so it is answered here and Windows' audio is
+    // dropped meanwhile. Their START (they come back on their own) then belongs here too.
+    private bool IsPeerStreamCommandLocked(Link link, ushort cid, ReadOnlySpan<byte> l2data)
+    {
+        if (link.Avdtp is not { } a || cid != a.SignalLocal || l2data.Length < 2 || (l2data[0] & 0x0F) != 0)
+        {
+            return false;
+        }
+        byte signal = (byte)(l2data[1] & 0x3F);
+        bool ours = link.A2dpAway
+            ? signal is AvdtpSuspend or AvdtpStart
+            : MultiDevice && signal == AvdtpSuspend && a.WindowsStreaming && a.Seid > 0 && !link.A2dpHeld;
+        Log.Info("a2dp", $"{link.Address:X12}: AVDTP command 0x{signal:X2} from the AirPods, {(ours ? "answered here" : "for Windows")} (Windows streaming={a.WindowsStreaming})");
+        return ours;
+    }
+
+    private void OnPeerStreamCommandLocked(Link link, AvdtpState a, ReadOnlySpan<byte> l2data)
+    {
+        byte signal = (byte)(l2data[1] & 0x3F);
+        SendL2capLocked(link, a.SignalRemote, [(byte)((l2data[0] & 0xF0) | 0x02), signal]);
+        bool away = signal == AvdtpSuspend;
+        a.Streaming = !away;
+        link.A2dpAway = away;
+        link.A2dpHeld = away;
+    }
+
     private static bool IsOwnAvdtpAnswer(Link link, ushort cid, ReadOnlySpan<byte> l2data) =>
         link.Avdtp is { OwnLabel: >= 0 } a && cid == a.SignalLocal && l2data.Length >= 2
         && l2data[0] >> 4 == a.OwnLabel && (l2data[0] & 0x03) is 0x02 or 0x03;
@@ -207,7 +253,8 @@ internal sealed partial class HciProxy
         Log.Info("a2dp", $"{link.Address:X12}: our AVDTP {(signal == AvdtpSuspend ? "SUSPEND" : "START")} {(accepted ? "accepted" : $"rejected, error 0x{(l2data.Length > 2 ? l2data[2] : 0):X2}")}");
         if (signal == AvdtpSuspend)
         {
-            a.Streaming = !accepted;
+            // Refused during a restart: the AirPods had stopped the stream themselves, so it is started all the same.
+            a.Streaming = !accepted && !link.A2dpRestart;
             ContinueVoiceAfterSuspendLocked(link);
             if (accepted && !link.A2dpHeld && a.WindowsStreaming)
             {
@@ -219,6 +266,12 @@ internal sealed partial class HciProxy
         else if (accepted)
         {
             a.Streaming = true;
+            if (link.A2dpAway)
+            {
+                link.A2dpAway = false;
+                link.A2dpHeld = false;
+                Log.Info("a2dp", $"{link.Address:X12}: Windows' audio goes to the AirPods again");
+            }
         }
     }
 
@@ -240,7 +293,7 @@ internal sealed partial class HciProxy
     // Lets the stream play again after a voice link: started again at the AirPods if Windows still plays.
     private void ReleaseA2dpLocked(Link link)
     {
-        if (!link.A2dpHeld)
+        if (!link.A2dpHeld || link.A2dpAway)
         {
             return;
         }
@@ -296,6 +349,36 @@ internal sealed partial class HciProxy
         Log.Info("a2dp", $"{link.Address:X12}: the mic stopped: restarting the stream");
         link.A2dpRestart = true;
         HoldA2dpLocked(link);
+    }
+
+    // The app takes the AirPods from their other device (AAP ownership 0x06 = 1): they play a stream that was already open
+    // only once it starts again. After a pause, in which the other device lets go.
+    private static bool IsTakeOver(ReadOnlySpan<byte> p) =>
+        p.Length >= 8 && p[0] == 0x04 && p[2] == 0x04 && p[4] == 0x09 && p[5] == 0 && p[6] == 0x06 && p[7] == 0x01;
+
+    private async Task RestartA2dpAfterTakeOverAsync(Link link)
+    {
+        await Task.Delay(300).ConfigureAwait(false);
+        lock (_gate)
+        {
+            if (_links.TryGetValue(link.Handle, out Link? held) && held == link && link.A2dpAway
+                && link.Avdtp is { WindowsStreaming: true, OwnLabel: < 0 } away)
+            {
+                Log.Info("a2dp", $"{link.Address:X12}: taken over: starting the held stream");
+                SendOwnAvdtpLocked(link, away, AvdtpStart);
+                return;
+            }
+            if (!_links.TryGetValue(link.Handle, out Link? current) || current != link || link.A2dpHeld || link.CallAudio
+                || link.Voice is not null || link.Avdtp is not { WindowsStreaming: true, Seid: > 0, OwnLabel: < 0 } a)
+            {
+                Log.Info("a2dp", $"{link.Address:X12}: taken over: no open stream to restart");
+                return;
+            }
+            Log.Info("a2dp", $"{link.Address:X12}: taken over: restarting the stream (streaming={a.Streaming})");
+            a.Streaming = true;
+            link.A2dpRestart = true;
+            HoldA2dpLocked(link);
+        }
     }
 
     private void EndA2dpRestartLocked(Link link)

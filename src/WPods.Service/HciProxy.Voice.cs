@@ -82,6 +82,10 @@ internal sealed partial class HciProxy
     /// <summary>HD voice is on for the pair (set by the engine).</summary>
     public Func<ulong, bool> HdVoiceOn { get; set; } = static _ => false;
 
+    // Our own Hands-Free session instead of a decline: for HD voice, and because AirPods hang up after 30 s on a host with
+    // an Apple Device ID that refuses Hands-Free. Without HD voice it only stays open; no call audio runs on it.
+    private bool RunsGateway(ulong address) => MultiDevice || HdVoiceOn(address);
+
     /// <summary>Our voice link came up (its info) or went down (null). Raised under the proxy lock; return at once.</summary>
     public event Action<VoiceLinkInfo?>? VoiceLinkChanged;
 
@@ -194,7 +198,7 @@ internal sealed partial class HciProxy
     private void DeclineEndedLocked(Link link, HandsFreeDecline decline)
     {
         link.Decline = null;
-        if (!HdVoiceOn(link.Address))
+        if (!RunsGateway(link.Address))
         {
             return;
         }
@@ -308,7 +312,7 @@ internal sealed partial class HciProxy
             return;
         }
         Log.Info("hfp", $"{link.Address:X12}: Windows' RFCOMM channel 0x{cid:X4} closing");
-        if (link.WindowsRfcomm.Count == 0 && HdVoiceOn(link.Address))
+        if (link.WindowsRfcomm.Count == 0 && RunsGateway(link.Address))
         {
             HoldGatewayLocked(link, GatewayRecheckDelay);
             _ = RecheckGatewayAsync(link.Address, GatewayRecheckDelay);
@@ -331,7 +335,7 @@ internal sealed partial class HciProxy
         {
             return;
         }
-        bool wanted = HdVoiceOn(address) && BluetoothRegistry.HandsFreeEnabled(_localAddress, address) == false;
+        bool wanted = RunsGateway(address) && BluetoothRegistry.HandsFreeEnabled(_localAddress, address) == false;
         if (!wanted && link.Decline is { Gateway: not null } running)
         {
             Log.Info("hfp", $"{address:X12}: HD voice off: ending our Hands-Free session");

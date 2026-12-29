@@ -374,6 +374,9 @@ internal sealed class StatusPipeServer(Engine engine)
                     case Protocol.AppStarted:
                         engine.AppStarted();
                         break;
+                    case Protocol.SetMultiDevice when n >= 2:
+                        engine.SetMultiDevice(buffer[1] != 0);
+                        break;
                     case Protocol.SetHdVoice when n >= 10:
                         engine.SetHdVoice(BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(1)), buffer[9] != 0);
                         break;

@@ -389,7 +389,8 @@ internal sealed partial class HciProxy
                     link.InboundOurs = (link.Aap is { } ch && cid == ch.LocalCid) || (link.Decline is { } decline && cid == decline.LocalCid)
                         || (cid == 0x0001 && SignalingIsOursLocked(link, head[8..]))
                         || (cid == 0x0001 && (link.Aap is not null || link.Decline is not null || link.Ids.Count > 0) && HasSeveralCommands(head))
-                        || IsOwnAvdtpAnswer(link, cid, head[8..]);
+                        || IsOwnAvdtpAnswer(link, cid, head[8..])
+                        || IsPeerStreamCommandLocked(link, cid, head[8..]);
                     if (cid == 0x0001 && !link.InboundOurs)
                     {
                         NoteInboundSignalingLocked(link, head[8..]);
@@ -725,6 +726,10 @@ internal sealed partial class HciProxy
     /// <summary>Sends one AAP packet; false when the channel is no longer open.</summary>
     public bool Send(AapChannel ch, ReadOnlySpan<byte> packet)
     {
+        if (IsTakeOver(packet))
+        {
+            _ = RestartA2dpAfterTakeOverAsync(ch.Link);
+        }
         lock (_gate)
         {
             if (!ch.IsOpen || ch.Link.Aap != ch)
@@ -1343,9 +1348,16 @@ internal sealed partial class HciProxy
         {
             OnDeclineFrameLocked(link, decline, pdu.AsSpan(4));
         }
-        else if (link.Avdtp is { } avdtp && cid == avdtp.SignalLocal)
+        else if (link.Avdtp is { } avdtp && cid == avdtp.SignalLocal && pdu.Length >= 6)
         {
-            OnOwnAvdtpAnswerLocked(link, pdu.AsSpan(4));
+            if ((pdu[4] & 0x03) == 0)
+            {
+                OnPeerStreamCommandLocked(link, avdtp, pdu.AsSpan(4));
+            }
+            else
+            {
+                OnOwnAvdtpAnswerLocked(link, pdu.AsSpan(4));
+            }
         }
         else
         {
@@ -1547,7 +1559,7 @@ internal sealed partial class HciProxy
             Log.Info("hfp", $"{link.Address:X12}: Hands-Free is off in Windows, but no cached Hands-Free channel: not declined");
             return;
         }
-        bool hd = HdVoiceOn(link.Address);
+        bool hd = RunsGateway(link.Address);
         link.Decline = new HandsFreeDecline(NextCidLocked(), channel) { Gateway = hd ? new HandsFreeAg() : null };
         Log.Info("hfp", hd
             ? $"{link.Address:X12}: HD voice: running Hands-Free on RFCOMM channel {channel} once encrypted"
@@ -1878,6 +1890,8 @@ internal sealed partial class HciProxy
         public readonly HashSet<ushort> AvdtpIncoming = [];
         /// <summary>The A2DP stream is held for our voice link; the rest of a dropped media PDU is dropped too.</summary>
         public bool A2dpHeld;
+        /// <summary>Held because the AirPods play their other device; Windows still believes it streams.</summary>
+        public bool A2dpAway;
         /// <summary>The hold only restarts the stream after the AirPods' mic stopped: released once SUSPEND is done.</summary>
         public bool A2dpRestart;
         public bool DroppingPdu;

@@ -56,6 +56,10 @@ internal sealed class Engine
     public Engine()
     {
         _hci.HdVoiceOn = HdVoiceOn;
+        using (RegistryKey? state = Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey))
+        {
+            _hci.MultiDevice = state?.GetValue(MultiDeviceValue) is 1;
+        }
         // Not on the event pipe thread: a detach runs usbip.exe.
         _hci.AclChanged += address => ThreadPool.QueueUserWorkItem(_ => OnAclChanged(address));
         _status = new StatusPipeServer(this);
@@ -452,6 +456,20 @@ internal sealed class Engine
         // The mic thread attaches the new mic after the detach.
         DetachMic();
         _micChanged.Set();
+    }
+
+    private const string MultiDeviceValue = "MultiDevice";
+
+    public void SetMultiDevice(bool on)
+    {
+        if (_hci.MultiDevice == on)
+        {
+            return;
+        }
+        _hci.MultiDevice = on;
+        using RegistryKey key = Registry.LocalMachine.CreateSubKey(RadioDriver.StateKey);
+        key.SetValue(MultiDeviceValue, on ? 1 : 0, RegistryValueKind.DWord);
+        Log.Info("hci", $"AirPods on two devices {(on ? "on" : "off")}, from their next connection");
     }
 
     private const string HdVoiceKey = RadioDriver.StateKey + @"\HdVoice";
