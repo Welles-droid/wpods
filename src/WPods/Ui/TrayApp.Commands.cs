@@ -31,7 +31,7 @@ internal sealed partial class TrayApp
     // Last micStage message per slot, replayed when the hidden main page shows again.
     private readonly string?[] _micStages = new string?[2];
 
-    private const string ReleasesUrl = "https://github.com/FPNDev/wpods/releases/";
+    private const string ReleasesUrl = "https://github.com/Welles-droid/wpods/releases/";
     private const string SupportUrl = "https://github.com/FPNDev/wpods#support-wpods";
 
     private void OnMainMessage(WebPane pane, PageMessage m)
@@ -176,6 +176,11 @@ internal sealed partial class TrayApp
             case "setCasePopup" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                 SavePrefs(_prefs with { ShowCasePopup = m.Value.GetBoolean() });
                 break;
+            case "setSmartSwitch" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                SavePrefs(_prefs with { SmartSwitch = m.Value.GetBoolean() });
+                _service.SetMultiDevice(_prefs.SmartSwitch);
+                _smartSwitch.Update();
+                break;
             case "setStartup" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                 if (!SetStartup(m.Value.GetBoolean()))
                 {
@@ -310,13 +315,22 @@ internal sealed partial class TrayApp
         }
     }
 
-    // ---- Connect / disconnect (only user clicks may page the AirPods) ----
+    // ---- Connect / disconnect (only user clicks and automatic switching may page the AirPods) ----
 
     private async void Connect(ulong address)
     {
         if (await ConnectCoreAsync(address) is { } failure)
         {
             SendToast(failure, address);
+        }
+    }
+
+    // Automatic switching: nobody asked for this connect, so a failure is only logged.
+    private async void ConnectForPlayback(ulong address)
+    {
+        if (_connections.ShownSession is null && await ConnectCoreAsync(address) is { } failure)
+        {
+            Log.Info("switch", $"take over {Mac.Format(address)}: {failure}");
         }
     }
 

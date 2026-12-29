@@ -9,7 +9,7 @@ public readonly record struct PodBatteries(Battery Left, Battery Right, Battery 
 /// <summary>
 /// Apple Continuity Proximity Pairing advert: manufacturer payload after company ID 0x004C, 27 bytes, type 0x07.
 /// Layout: [1] length 0x19, [2] 0x01 = paired, [3..4] model, [5] status (bit 5 = left first), [6] pod nibbles,
-/// [7] charging flags | case nibble, [8] lid (bit 3 = closed), [11..26] AES-128-ECB with the pair's ENC_KEY.
+/// [7] charging flags | case nibble, [8] lid (bit 3 = closed), [10] connection state, [11..26] AES-128-ECB with the pair's ENC_KEY.
 /// </summary>
 internal static class Proximity
 {
@@ -33,6 +33,12 @@ internal static class Proximity
 
     /// <summary>Status bit 2: both buds in the case.</summary>
     public static bool AreBothInCase(ReadOnlySpan<byte> data) => (data[5] & 0x04) != 0;
+
+    /// <summary>Status bits 1 and 3: at least one bud in ear (AirPods Max: worn).</summary>
+    public static bool IsWorn(ReadOnlySpan<byte> data) => (data[5] & 0x0A) != 0;
+
+    /// <summary>Byte 10, what the connected device does: 0x06 call, 0x07 ringing, 0x09 hanging up (0x04 idle, 0x05 media).</summary>
+    public static bool IsInCall(ReadOnlySpan<byte> data) => data[10] is 0x06 or 0x07 or 0x09;
 
     /// <summary>Cipher for <see cref="Resolves"/>. AAP delivers the IRK least-significant byte first; AES takes it reversed.</summary>
     public static Aes CreateIrkCipher(ReadOnlySpan<byte> irk)

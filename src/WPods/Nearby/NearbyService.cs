@@ -95,6 +95,43 @@ public sealed class NearbyService : IDisposable
         }
     }
 
+    /// <summary><see cref="IsNearby"/> for at least one pair.</summary>
+    public bool AnyNearby
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _pairs.Values.Any(static p => p.Nearby);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The pair to take over when this PC starts playing: nearby, worn and not in a call on its other device;
+    /// <paramref name="preferred"/> wins. 0 = none.
+    /// </summary>
+    public ulong FindSwitchTarget(ulong preferred)
+    {
+        ulong target = 0;
+        lock (_lock)
+        {
+            foreach (Pair pair in _pairs.Values)
+            {
+                if (!pair.Nearby)
+                {
+                    continue;
+                }
+                Log.Info("switch", $"playback started: {Mac.Format(pair.Address)} worn={pair.Worn}, in call={pair.InCall}");
+                if (pair.Worn && !pair.InCall && (target == 0 || pair.Address == preferred))
+                {
+                    target = pair.Address;
+                }
+            }
+        }
+        return target;
+    }
+
     public unsafe void Start()
     {
         Log.Info("nearby", "start");
@@ -109,7 +146,7 @@ public sealed class NearbyService : IDisposable
 
     /// <summary>
     /// User clicked Connect (or Retry): asks Windows to connect audio, waits up to 10 s for the link, then switches the
-    /// session to this pair. The only place that pages the AirPods.
+    /// session to this pair.
     /// </summary>
     public async Task ConnectAsync(ulong address)
     {
@@ -447,6 +484,8 @@ public sealed class NearbyService : IDisposable
             Log.Info("nearby", $"{Mac.Format(pair.Address)} lid {(pair.LidOpen ? "open" : "closed")}, bud in case={budInCase}, linkUp={pair.LinkUp}");
         }
         pair.BudInCase = budInCase;
+        pair.Worn = Proximity.IsWorn(data);
+        pair.InCall = Proximity.IsInCall(data);
         pair.InClosedCase = !pair.LidOpen && Proximity.AreBothInCase(data);
         // For connected pairs: with both buds out, the lid flag may change with the lid still open.
         bool caseOpened = budInCase && pair.LidOpen && !pair.CaseOpen;
@@ -713,6 +752,9 @@ public sealed class NearbyService : IDisposable
         public bool BudInCase { get; set; }
         /// <summary>Last advert: lid closed with both buds in the case (the case sends a short burst, then goes silent).</summary>
         public bool InClosedCase { get; set; }
+        /// <summary>Last advert: a bud in ear, and a call on the connected device.</summary>
+        public bool Worn { get; set; }
+        public bool InCall { get; set; }
         public long LastSeen { get; set; }
         public int Generation { get; set; }
         public NearbyOffer? Offer { get; set; }

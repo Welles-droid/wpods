@@ -1,0 +1,332 @@
+using System.Runtime.InteropServices;
+using WPods.Audio;
+using WPods.Nearby;
+
+namespace WPods.Core;
+
+/// <summary>
+/// Automatic switching while the AirPods are connected to this PC and another device at once (<see cref="HostIdentity"/>
+/// in the service makes them allow it): tracks who has them, takes them over without reconnecting, and gives them up
+/// (pausing this PC's media) when the other device takes them or starts playing.
+/// </summary>
+internal sealed partial class SmartRouter
+{
+    private const long ClaimMs = 15_000;
+
+    private readonly SettingsStore _settings;
+    private readonly LowLatencyKeepAlive _keepAlive;
+    private readonly Lock _lock = new();
+    // Under _lock.
+    private AapSession? _session;
+    private List<ulong> _others = [];
+    private ulong _self;
+    private bool _owns = true;
+    private ulong _sourceAddress;
+    private byte _sourceKind;
+    // Environment.TickCount64 until which a connect started by playback claims the AirPods; 0 = none.
+    private long _claimUntil;
+
+    public SmartRouter(SettingsStore settings, ConnectionManager connections, LowLatencyKeepAlive keepAlive)
+    {
+        _settings = settings;
+        _keepAlive = keepAlive;
+        connections.Attached += OnAttached;
+        connections.Detached += OnDetached;
+    }
+
+    /// <summary><see cref="CanTakeOver"/> may have changed. Raised on the read loop; handlers must not block.</summary>
+    public event Action? Changed;
+
+    /// <summary>The AirPods are connected here but another device has them.</summary>
+    public bool CanTakeOver
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _session is not null && _others.Count > 0 && !_owns;
+            }
+        }
+    }
+
+    /// <summary>This PC is playing and about to connect: take the AirPods as soon as they are.</summary>
+    public void ClaimNext()
+    {
+        lock (_lock)
+        {
+            _claimUntil = Environment.TickCount64 + ClaimMs;
+        }
+    }
+
+    /// <summary>Takes the AirPods from the other device unless it is in a call. False = nothing done.</summary>
+    public bool TakeOver()
+    {
+        AapSession session;
+        ulong[] others;
+        ulong self;
+        lock (_lock)
+        {
+            if (_session is null || _others.Count == 0 || _owns)
+            {
+                return false;
+            }
+            if (_sourceAddress != _self && (_sourceKind & 1) != 0)
+            {
+                Log.Info("route", "not taking over: call on the other device");
+                return false;
+            }
+            session = _session;
+            others = [.. _others];
+            self = _self;
+            _owns = true;
+        }
+        Log.Info("route", "taking over without reconnecting");
+        _keepAlive.Suspend(false);
+        List<byte[]> packets = [SmartRouting.Owns(true)];
+        foreach (ulong other in others)
+        {
+            packets.Add(SmartRouting.MediaInfo(other, self, Environment.MachineName, playing: true));
+            packets.Add(SmartRouting.ShowMoved(other));
+            packets.Add(SmartRouting.Hijack(other));
+        }
+        Send(session, packets);
+        _ = CheckPlayingAsync(session);
+        Changed?.Invoke();
+        return true;
+    }
+
+    // Sending the ownership again makes the service restart the audio stream once more.
+    private async Task CheckPlayingAsync(AapSession session)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            await Task.Delay(1500).ConfigureAwait(false);
+            lock (_lock)
+            {
+                if (_session != session || !_owns)
+                {
+                    return;
+                }
+                if (_sourceAddress == _self && _sourceKind != 0)
+                {
+                    Log.Info("route", "the AirPods play this PC");
+                    return;
+                }
+            }
+            Log.Warn("route", "taken over, but the AirPods do not play this PC yet: again");
+            await session.WriteAsync(SmartRouting.Owns(true)).ConfigureAwait(false);
+        }
+    }
+
+    private void OnAttached(AapSession session)
+    {
+        lock (_lock)
+        {
+            _session = session;
+            _others = [];
+            _self = LocalAddress();
+            _owns = true;
+            _sourceAddress = 0;
+            _sourceKind = 0;
+        }
+        if (_settings.Ui.SmartSwitch)
+        {
+            // Quiet until the connected devices are known: connecting alone must not take them from the other device.
+            _keepAlive.Suspend(true);
+        }
+        session.PacketReceived += OnPacket;
+        Log.Info("route", $"this PC is {Mac.Format(_self)}");
+    }
+
+    private void OnDetached(AapSession session)
+    {
+        session.PacketReceived -= OnPacket;
+        lock (_lock)
+        {
+            if (_session == session)
+            {
+                _session = null;
+                _others = [];
+            }
+        }
+        _keepAlive.Suspend(false);
+        Changed?.Invoke();
+    }
+
+    private void OnPacket(ReadOnlySpan<byte> p)
+    {
+        if (p.Length < 8 || p[4] is not (0x2E or 0x0E or 0x11 or 0x09) || !_settings.Ui.SmartSwitch)
+        {
+            return;
+        }
+        if (SmartRouting.ConnectedDevices(p) is { } devices)
+        {
+            OnDevices(devices);
+        }
+        else if (SmartRouting.AudioSource(p) is { } source)
+        {
+            bool taken;
+            bool started;
+            lock (_lock)
+            {
+                _sourceAddress = source.Address;
+                _sourceKind = source.Kind;
+                taken = source.Kind != 0 && _others.Contains(source.Address);
+                // The AirPods already play this PC. Windows also opens its stream in silence after connecting: not counted.
+                started = source.Kind != 0 && source.Address == _self && !_owns && SmartSwitch.IsAudible();
+                _owns |= started;
+            }
+            if (started)
+            {
+                Log.Info("route", "the AirPods play this PC");
+                _keepAlive.Suspend(false);
+                Changed?.Invoke();
+            }
+            if (taken)
+            {
+                GiveUp($"{Mac.Format(source.Address)} plays (kind {source.Kind})");
+            }
+        }
+        else if (SmartRouting.IsHijack(p))
+        {
+            GiveUp("the other device asked for the AirPods");
+        }
+        else if (p[4] == 0x09 && p[6] == Aap.OwnsConnectionId)
+        {
+            Log.Info("route", $"AirPods report ownership {p[7]}");
+            if (p[7] == 0)
+            {
+                GiveUp("AirPods report another owner");
+            }
+        }
+    }
+
+    private void OnDevices(List<ulong> devices)
+    {
+        List<ulong> added;
+        AapSession? session;
+        ulong self;
+        bool owns;
+        bool claim;
+        lock (_lock)
+        {
+            self = _self;
+            List<ulong> others = devices.FindAll(d => d != self);
+            added = others.FindAll(d => !_others.Contains(d));
+            _others = others;
+            session = _session;
+            // Alone again: nobody else can have them.
+            _owns |= others.Count == 0;
+            // Another device was there first: it keeps them until this PC plays.
+            _owns &= others.Count == 0 || added.Count < others.Count || (_sourceAddress == self && _sourceKind != 0);
+            owns = _owns;
+            claim = others.Count > 0 && Environment.TickCount64 < _claimUntil;
+            _claimUntil = others.Count > 0 ? 0 : _claimUntil;
+        }
+        Log.Info("route", $"connected devices: {string.Join(", ", devices.Select(Mac.Format))}");
+        if (session is not null && self != 0 && added.Count > 0)
+        {
+            List<byte[]> packets = [];
+            foreach (ulong other in added)
+            {
+                packets.Add(SmartRouting.MediaInfo(other, self, Environment.MachineName, playing: false));
+                packets.Add(SmartRouting.NewDevice(other, self, Environment.MachineName));
+            }
+            Send(session, packets);
+        }
+        if (owns)
+        {
+            _keepAlive.Suspend(false);
+        }
+        Changed?.Invoke();
+        if (claim)
+        {
+            TakeOver();
+        }
+    }
+
+    private void GiveUp(string why)
+    {
+        AapSession? session;
+        lock (_lock)
+        {
+            if (!_owns || _others.Count == 0)
+            {
+                return;
+            }
+            _owns = false;
+            session = _session;
+        }
+        if (session is null)
+        {
+            return;
+        }
+        Log.Info("route", $"giving up the AirPods: {why}");
+        // The inaudible keep-alive sound would keep this PC's stream open against the other device.
+        _keepAlive.Suspend(true);
+        Send(session, [SmartRouting.Owns(false)]);
+        ulong address = session.Address;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            if (DefaultOutputWatcher.wpn_audio_is_default_output(address) == 1)
+            {
+                int paused = wpn_media_pause_all();
+                // The user moved on: a bud put back later must not resume it.
+                wpn_media_forget();
+                Log.Info("route", $"paused {paused} session(s) on this PC");
+            }
+        });
+        Changed?.Invoke();
+    }
+
+    private static void Send(AapSession session, List<byte[]> packets) => _ = Task.Run(async () =>
+    {
+        foreach (byte[] packet in packets)
+        {
+            if (!await session.WriteAsync(packet).ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+    });
+
+    private static unsafe ulong LocalAddress()
+    {
+        uint size = sizeof(uint);
+        nint find = BluetoothFindFirstRadio(&size, out nint radio);
+        if (find == 0)
+        {
+            return 0;
+        }
+        BluetoothFindRadioClose(find);
+        try
+        {
+            // BLUETOOTH_RADIO_INFO: dwSize, padding, address (8), name (248 chars), class, subversion, manufacturer.
+            byte* info = stackalloc byte[520];
+            *(uint*)info = 520;
+            return BluetoothGetRadioInfo(radio, info) == 0 ? *(ulong*)(info + 8) & 0xFFFF_FFFF_FFFF : 0;
+        }
+        finally
+        {
+            CloseHandle(radio);
+        }
+    }
+
+    [LibraryImport("bthprops.cpl", SetLastError = true)]
+    private static unsafe partial nint BluetoothFindFirstRadio(uint* parameters, out nint radio);
+
+    [LibraryImport("bthprops.cpl")]
+    private static partial int BluetoothFindRadioClose(nint find);
+
+    [LibraryImport("bthprops.cpl")]
+    private static unsafe partial uint BluetoothGetRadioInfo(nint radio, void* info);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial int CloseHandle(nint handle);
+
+    [LibraryImport("wpods_native.dll")]
+    private static partial int wpn_media_pause_all();
+
+    [LibraryImport("wpods_native.dll")]
+    private static partial void wpn_media_forget();
+}

@@ -103,6 +103,15 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
       post({ type: 'setCasePopup', value });
     },
   });
+  const smartSwitch = createSwitchRow({
+    id: 'smartSwitchTitle',
+    title: 'windows.smartSwitch',
+    desc: 'windows.smartSwitchDesc',
+    onChange: (value) => {
+      store.smartSwitch = value;
+      post({ type: 'setSmartSwitch', value });
+    },
+  });
   const accent = createSwitchRow({
     id: 'accentTitle',
     title: 'windows.accent',
@@ -203,6 +212,7 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
           </button>
           {startup.row}
           {casePopup.row}
+          {smartSwitch.row}
           <div class="wp-row wp-row--stack">
             <div class="wp-row__head">
               <div class="wp-row__text">
@@ -297,6 +307,7 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
     setHidden(latencyMicHdNote, !d.host.lowLatencyMic || !hdVoiceOn);
     setChecked(startup.input, store.startup);
     setChecked(casePopup.input, store.showCasePopup);
+    setChecked(smartSwitch.input, store.smartSwitch);
     theme.set(getTheme());
     setChecked(accent.input, getUseAccent());
     const lang = store.languageByCode.get(store.language);

@@ -258,6 +258,7 @@ type MainInit = { type: 'init' } & Labels &
     windowsLanguageName: string;
     startup: boolean;
     showCasePopup: boolean;
+    smartSwitch: boolean;
     firstRun: boolean;
     adapterUnsupported: boolean;
     restartPending: boolean;
@@ -319,6 +320,7 @@ export type MainToHost =
         | 'setAccent'
         | 'setStartup'
         | 'setCasePopup'
+        | 'setSmartSwitch'
         | 'setAutoUpdate'
         | 'setMixerEnabled'
         | 'setHotkeySounds'

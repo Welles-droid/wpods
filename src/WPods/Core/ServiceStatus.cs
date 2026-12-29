@@ -52,6 +52,7 @@ internal sealed class ServiceStatus : IDisposable
     private readonly Lock _lock = new();
     // HD voice per pair as last set; sent again after every connect, as the pipe may have been closed meanwhile.
     private readonly Dictionary<ulong, bool> _hdVoice = [];
+    private bool _multiDevice;
     private readonly Timer _reconnect;
     private NamedPipeClientStream? _pipe;
     private ServiceState? _state;
@@ -91,6 +92,16 @@ internal sealed class ServiceStatus : IDisposable
         {
             _hdVoice[address] = on;
             SendHdVoice(address, on);
+        }
+    }
+
+    /// <summary>Lets AirPods stay connected to a second device (from their next connection); the service keeps the choice.</summary>
+    public void SetMultiDevice(bool on)
+    {
+        lock (_lock)
+        {
+            _multiDevice = on;
+            Send([ServicePipes.SetMultiDeviceMessage, on ? (byte)1 : (byte)0], $"two devices {(on ? "on" : "off")}");
         }
     }
 
@@ -174,6 +185,7 @@ internal sealed class ServiceStatus : IDisposable
         }
         lock (_lock)
         {
+            SetMultiDevice(_multiDevice);
             foreach ((ulong address, bool on) in _hdVoice)
             {
                 SendHdVoice(address, on);

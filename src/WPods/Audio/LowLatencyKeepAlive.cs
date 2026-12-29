@@ -26,6 +26,7 @@ public sealed unsafe partial class LowLatencyKeepAlive
     private byte[]? _wave;
     private ulong _address;
     private bool _playing;
+    private bool _suspended;
 
     public LowLatencyKeepAlive(ConnectionManager connections)
     {
@@ -40,6 +41,16 @@ public sealed unsafe partial class LowLatencyKeepAlive
     /// thread-pool; settings change: the caller of SetHostSettingsAsync); must not block.
     /// </summary>
     public event Action? Failed;
+
+    /// <summary>Silent while another device has the AirPods.</summary>
+    public void Suspend(bool on)
+    {
+        lock (_lock)
+        {
+            _suspended = on;
+            ApplyLocked();
+        }
+    }
 
     private void OnAttached(AapSession session)
     {
@@ -75,7 +86,7 @@ public sealed unsafe partial class LowLatencyKeepAlive
 
     private void ApplyLocked()
     {
-        bool wanted = _address != 0 && _settings.Get(_address).LowLatency;
+        bool wanted = _address != 0 && !_suspended && _settings.Get(_address).LowLatency;
         if (wanted == _playing)
         {
             return;

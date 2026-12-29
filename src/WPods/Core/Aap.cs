@@ -12,6 +12,7 @@ internal static class Aap
 {
     // Control-setting ids (opcode 0x09).
     public const byte MicSideId = 0x01;
+    public const byte OwnsConnectionId = 0x06;
     public const byte EarDetectionId = 0x0A;
     public const byte ListeningModeId = 0x0D;
     public const byte PressSpeedId = 0x17;
