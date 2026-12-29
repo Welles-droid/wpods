@@ -18,6 +18,8 @@ internal sealed partial class HciProxy
     private const byte AvdtpSuspend = 0x09;
     private const byte AvdtpSetConfiguration = 0x03;
     private static readonly TimeSpan AvdtpAnswerTimeout = TimeSpan.FromSeconds(1);
+    // Busy with their other device, AirPods can take over a second to answer.
+    private static readonly TimeSpan TakeOverAnswerTimeout = TimeSpan.FromSeconds(4);
 
     /// <summary>AirPods see an Apple Device ID, so they stay connected to a second device.</summary>
     public volatile bool MultiDevice;
@@ -266,12 +268,7 @@ internal sealed partial class HciProxy
         else if (accepted)
         {
             a.Streaming = true;
-            if (link.A2dpAway)
-            {
-                link.A2dpAway = false;
-                link.A2dpHeld = false;
-                Log.Info("a2dp", $"{link.Address:X12}: Windows' audio goes to the AirPods again");
-            }
+            EndA2dpAwayLocked(link, "START accepted");
         }
     }
 
@@ -318,7 +315,7 @@ internal sealed partial class HciProxy
     // done, so the stream is started again afterwards (a START to a stream that still plays is only refused).
     private async Task OwnAvdtpTimeoutAsync(Link link, AvdtpState a, byte signal, int sent)
     {
-        await Task.Delay(AvdtpAnswerTimeout).ConfigureAwait(false);
+        await Task.Delay(signal == AvdtpStart && link.A2dpAway ? TakeOverAnswerTimeout : AvdtpAnswerTimeout).ConfigureAwait(false);
         lock (_gate)
         {
             if (link.Avdtp != a || a.OwnLabel < 0 || a.OwnSent != sent
@@ -334,7 +331,28 @@ internal sealed partial class HciProxy
                 ContinueVoiceAfterSuspendLocked(link);
                 EndA2dpRestartLocked(link);
             }
+            else
+            {
+                // AirPods that started without a word drop the link after about 10 s without audio.
+                EndA2dpAwayLocked(link, "no answer");
+            }
         }
+    }
+
+    // Windows' audio goes to the AirPods again after they played their other device.
+    private static void EndA2dpAwayLocked(Link link, string why)
+    {
+        if (!link.A2dpAway)
+        {
+            return;
+        }
+        link.A2dpAway = false;
+        link.A2dpHeld = false;
+        if (link.Avdtp is { } a)
+        {
+            a.Streaming = true;
+        }
+        Log.Info("a2dp", $"{link.Address:X12}: Windows' audio goes to the AirPods again ({why})");
     }
 
     // After their mic stream stops, AirPods can leave one bud silent until the A2DP stream starts again: it is suspended

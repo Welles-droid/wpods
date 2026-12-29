@@ -1332,6 +1332,11 @@ internal sealed partial class HciProxy
             // Audio state: 04 00 04 00 0E 00, source address (6 bytes), state bits; 0x20 = mic streaming over AAP.
             if (pdu.Length == 17 && pdu[4] == 0x04 && pdu[6] == 0x04 && pdu[8] == 0x0E && pdu[9] == 0x00)
             {
+                // They say they play this PC's media: whatever became of our START, it must not stay silent.
+                if (link.A2dpAway && (pdu[16] & 0x02) != 0 && ReadAddress(pdu.AsSpan(10)) == _localAddress)
+                {
+                    EndA2dpAwayLocked(link, "the AirPods play this PC");
+                }
                 bool mic = (pdu[16] & 0x20) != 0;
                 if (mic != link.MicReported)
                 {
