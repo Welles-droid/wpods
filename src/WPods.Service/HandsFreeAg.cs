@@ -57,7 +57,26 @@ internal sealed class HandsFreeAg
                 _line.Append((char)b);
             }
         }
+        // Recent AirPods firmware ends this one without a carriage return, and closes Hands-Free 10 s later when nothing answers.
+        if (IsWholeBatteryReport(_line.ToString()))
+        {
+            string command = _line.ToString();
+            _line.Clear();
+            results.Add((Encoding.ASCII.GetBytes(Ok), AgEvent.None, command));
+        }
         return results;
+    }
+
+    // AT+IPHONEACCEV=<number of pairs>,<key>,<value>,...
+    private static bool IsWholeBatteryReport(string line)
+    {
+        const string Head = "AT+IPHONEACCEV=";
+        if (!line.StartsWith(Head, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        string[] parts = line[Head.Length..].Split(',');
+        return int.TryParse(parts[0], out int pairs) && parts.Length == 1 + 2 * pairs && parts.All(p => int.TryParse(p, out _));
     }
 
     /// <summary>The unsolicited +BCS that asks the AirPods to switch to <paramref name="codec"/>.</summary>
