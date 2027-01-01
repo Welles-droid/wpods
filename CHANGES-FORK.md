@@ -45,10 +45,11 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 
 AirPods Pro 3, iPhone, Windows 11, TP-Link USB adapter (`2357:0604`), VoiceMeeter Potato:
 
-- Both devices stay connected for minutes at a time, apart from the known problem above.
+- Connections the AirPods start: before the ATT channel was answered 5 of 7 dropped, most after about 31 s. With it answered 4 of 4 stayed.
+- Connections this PC starts to AirPods that do not remember it as an Apple device: with the channels opened too early 8 of 8 dropped, most after about 36 s. In the right order 4 of 4 stayed, each watched for at least 46 s.
 - iPhone to PC: 1.9 seconds from the start of the sound to the AirPods playing it. PC to iPhone: about 0.6 seconds.
 
-Not tested yet: calls on the other device, pausing media players on this PC, sleep and restart, other AirPods models.
+Not tested yet: coming back while music plays, calls on the other device, pausing media players on this PC, sleep and restart, other AirPods models.
 
 ## Risks
 
