@@ -15,10 +15,13 @@ internal sealed partial class SmartRouter
     private const long TakeOverSettleMs = 2_500;
     private const int ResumeMs = 20_000;
 
-    // The sessions the AirPods end by themselves last this long; at most this many reconnects in a row.
-    private const int DropMinMs = 27_000;
-    private const int DropMaxMs = 37_000;
-    private const int MaxReconnects = 2;
+    // HCI "low resources": the AirPods made room for another device. They hold two, and with this PC there first and
+    // alone they let it go as soon as a second one connects; joining as the second it stays.
+    private const byte MadeRoom = 0x14;
+    // The other device needs about 2 s to connect. At most this many returns in a row, so this PC never fights two others.
+    private const int ReturnDelayMs = 4_000;
+    private const int ReturnWindowMs = 120_000;
+    private const int MaxReturns = 2;
 
     private readonly ConnectionManager _connections;
     private readonly SettingsStore _settings;
@@ -40,13 +43,16 @@ internal sealed partial class SmartRouter
     private byte _sourceKind;
     private long _attachedAt;
     private int _takeOvers;
-    private int _reconnects;
+    private int _returns;
+    private long _returnedAt;
     private string _otherName = "";
     private long _pausedAt;
     private int _giveUps;
     private long _otherHeardAt;
     // Environment.TickCount64 until which a connect started by playback claims the AirPods; 0 = none.
     private long _claimUntil;
+    // The same for coming back while this PC plays, but only if the other device says it plays nothing.
+    private long _playOnUntil;
 
     public SmartRouter(SettingsStore settings, ConnectionManager connections, LowLatencyKeepAlive keepAlive)
     {
@@ -58,10 +64,10 @@ internal sealed partial class SmartRouter
     }
 
     /// <summary>
-    /// The AirPods hung up about 30 s after connecting, which they sometimes do with two devices: connect them again.
-    /// Not on the UI thread.
+    /// The AirPods let this PC go to make room for another device: connect again, as their second device. Not on the UI
+    /// thread.
     /// </summary>
-    public event Action<ulong>? Dropped;
+    public event Action<ulong>? Returning;
 
     /// <summary><see cref="CanTakeOver"/> may have changed. Raised on the read loop; handlers must not block.</summary>
     public event Action? Changed;
@@ -252,7 +258,6 @@ internal sealed partial class SmartRouter
     {
         session.PacketReceived -= OnPacket;
         session.HeartRateStarting -= OnHeartRateStarting;
-        bool dropped = false;
         lock (_lock)
         {
             if (_session == session)
@@ -260,31 +265,52 @@ internal sealed partial class SmartRouter
                 long now = Environment.TickCount64;
                 string heard = _otherHeardAt == 0 ? "never" : $"{(now - _otherHeardAt) / 1000.0:0.0} s ago";
                 Log.Info("route", $"session summary: {(now - _attachedAt) / 1000.0:0.0} s, other devices={_others.Count}, owned={_owns}, source={Mac.Format(_sourceAddress)} kind {_sourceKind}, last message from the other device={heard}, taken over {_takeOvers}x, given up {_giveUps}x, worn={session.State.PrimaryEar}/{session.State.SecondaryEar}");
-                long lived = now - _attachedAt;
-                dropped = lived is >= DropMinMs and <= DropMaxMs && _others.Count > 0 && _reconnects < MaxReconnects;
-                _reconnects = dropped ? _reconnects + 1 : lived > DropMaxMs ? 0 : _reconnects;
                 _session = null;
                 _others = [];
             }
         }
         _keepAlive.Suspend(false);
         Changed?.Invoke();
-        if (dropped)
-        {
-            _ = ReconnectAsync(session.Address);
-        }
     }
 
-    private async Task ReconnectAsync(ulong address)
+    /// <summary>The link to <paramref name="address"/> closed with this HCI reason, also before a session was open.</summary>
+    public void OnLinkClosed(ulong address, byte reason)
     {
-        await Task.Delay(2500).ConfigureAwait(false);
+        if (reason != MadeRoom || !_settings.Ui.SmartSwitch)
+        {
+            return;
+        }
+        int returns;
+        lock (_lock)
+        {
+            long now = Environment.TickCount64;
+            _returns = _returnedAt != 0 && now - _returnedAt < ReturnWindowMs ? _returns + 1 : 1;
+            _returnedAt = now;
+            returns = _returns;
+        }
+        if (returns > MaxReturns)
+        {
+            Log.Info("route", "the AirPods made room for another device again: staying away");
+            return;
+        }
+        _ = ReturnAsync(address, returns);
+    }
+
+    private async Task ReturnAsync(ulong address, int returns)
+    {
+        await Task.Delay(ReturnDelayMs).ConfigureAwait(false);
         if (!_settings.Ui.SmartSwitch || _connections.ShownSession is not null
             || _connections.GetDevices().Find(d => d.Address == address) is not { LinkUp: false, Idle: not IdleReason.UserDisconnected })
         {
             return;
         }
-        Log.Info("route", $"the AirPods hung up after about 30 s: connecting again ({_reconnects}/{MaxReconnects})");
-        Dropped?.Invoke(address);
+        bool playing = SmartSwitch.IsAudible();
+        lock (_lock)
+        {
+            _playOnUntil = playing ? Environment.TickCount64 + ClaimMs : 0;
+        }
+        Log.Info("route", $"the AirPods made room for another device: connecting again as the second one ({returns}/{MaxReturns}), {(playing ? "this PC plays" : "nothing plays here")}");
+        Returning?.Invoke(address);
     }
 
     private void OnPacket(ReadOnlySpan<byte> p)
@@ -336,10 +362,21 @@ internal sealed partial class SmartRouter
             if (!SmartRouting.IsHijack(p))
             {
                 bool blocked;
+                bool playOn = false;
                 lock (_lock)
                 {
                     // Not what it sent before it noticed this PC's takeover.
                     blocked = SmartRouting.IsPlaying(p) && _sourceAddress == _self && Environment.TickCount64 - _tookOverAt > TakeOverSettleMs;
+                    if (_playOnUntil != 0 && SmartRouting.SaysWhetherItPlays(p))
+                    {
+                        playOn = !SmartRouting.IsPlaying(p) && Environment.TickCount64 < _playOnUntil;
+                        _playOnUntil = 0;
+                    }
+                }
+                if (playOn)
+                {
+                    Log.Info("route", "back again, and the other device plays nothing: this PC plays on");
+                    TakeOver();
                 }
                 if (blocked)
                 {

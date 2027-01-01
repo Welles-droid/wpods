@@ -90,6 +90,9 @@ internal sealed partial class HciProxy
     /// <summary>A Classic ACL link to this address came up or closed. Raised under the proxy lock on the event pipe thread.</summary>
     public event Action<ulong>? AclChanged;
 
+    /// <summary>A link to AirPods closed, with the HCI reason. Raised under the proxy lock on the event pipe thread.</summary>
+    public event Action<ulong, byte>? AirPodsLeft;
+
     public bool AclUp(ulong address)
     {
         lock (_gate)
@@ -1013,6 +1016,10 @@ internal sealed partial class HciProxy
                             Log.Info("hci", $"ACL link 0x{handle:X3} to {link.Address:X12} closed, reason 0x{e[5]:X2} ({DisconnectReason(e[5])}) after {(Environment.TickCount64 - link.OpenedAt) / 1000.0:0.0} s"
                                 + (link.AapDevice ? $"; two devices={MultiDevice}, Hands-Free session={link.Decline?.Gateway?.Connected == true}, stream={link.Avdtp?.Streaming == true}, Windows streaming={link.Avdtp?.WindowsStreaming == true}, held={link.A2dpAway}" : ""));
                             AclChanged?.Invoke(link.Address);
+                            if (link.AapDevice)
+                            {
+                                AirPodsLeft?.Invoke(link.Address, e[5]);
+                            }
                         }
                         EndVoiceOnLinkLossLocked(link);
                         EndChannelLocked(link, Protocol.ErrorNotConnected);
@@ -1764,7 +1771,8 @@ internal sealed partial class HciProxy
     {
         0x08 => "out of range or no answer",
         0x13 => "the other side hung up",
-        0x14 or 0x15 => "the other side turned off",
+        0x14 => "the other side made room for another device",
+        0x15 => "the other side turned off",
         0x16 => "this PC hung up",
         _ => "other",
     };

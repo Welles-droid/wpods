@@ -158,8 +158,8 @@ internal sealed partial class TrayApp : ApplicationContext
         nearby.OffersChanged += () => MarkDirty(Dirty.Offers);
         nearby.NearbyChanged += () => MarkDirty(Dirty.Devices);
         _router = new SmartRouter(settings, connections, keepAlive);
-        connections.Attached += session => session.InitialReportLate += () => _ui.Post(_ => ReconnectStuck(session), null);
-        _router.Dropped += address => _ui.Post(_ => ConnectForPlayback(address), null);
+        _service.LinkClosed += _router.OnLinkClosed;
+        _router.Returning += address => _ui.Post(_ => ConnectForPlayback(address), null);
         _router.Moved += (address, other) => _ui.Post(_ => ShowMoved(address, other), null);
         _smartSwitch = new SmartSwitch(settings, connections, nearby, _router);
         _service.SetMultiDevice(_prefs.SmartSwitch);

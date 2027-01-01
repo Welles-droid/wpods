@@ -63,6 +63,7 @@ internal sealed class Engine
         // Not on the event pipe thread: a detach runs usbip.exe.
         _hci.AclChanged += address => ThreadPool.QueueUserWorkItem(_ => OnAclChanged(address));
         _status = new StatusPipeServer(this);
+        _hci.AirPodsLeft += (address, reason) => ThreadPool.QueueUserWorkItem(_ => _status.BroadcastLinkClosed(address, reason));
         _micPipe = new MicPipeServer(this);
         _aapPipe = new AapPipeServer(_hci);
         if (Registry.LocalMachine.OpenSubKey(RadioDriver.StateKey) is { } key)

@@ -329,34 +329,6 @@ internal sealed partial class TrayApp
     }
 
     // Automatic switching: nobody asked for this connect, so a failure is only logged.
-    // AirPods that connect to this PC by themselves can hold back their settings and hang up after about 31 s. Opening the
-    // app's channel again does not help, a connection started from here does. Once in two minutes at most.
-    private async void ReconnectStuck(AapSession session)
-    {
-        ulong address = session.Address;
-        long now = Environment.TickCount64;
-        if (!_prefs.SmartSwitch || _connections.Session != session || _connecting.Contains(address) || _router.OtherPlays
-            || (_stuckAt != 0 && now - _stuckAt < StuckPauseMs))
-        {
-            Log.Info("switch", $"{Mac.Format(address)} holds back its settings: left alone");
-            return;
-        }
-        _stuckAt = now;
-        Log.Info("switch", $"{Mac.Format(address)} holds back its settings: connecting again from this PC");
-        try
-        {
-            await _connections.DisconnectAsync();
-        }
-        catch (Exception e)
-        {
-            Log.Error("switch", "disconnect before connecting again failed", e);
-        }
-        ConnectForPlayback(address);
-    }
-
-    private const long StuckPauseMs = 120_000;
-    private long _stuckAt;
-
     private async void ConnectForPlayback(ulong address)
     {
         if (_connections.ShownSession is null && await ConnectCoreAsync(address) is { } failure)

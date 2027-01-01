@@ -70,6 +70,9 @@ internal sealed class ServiceStatus : IDisposable
 
     public event Action<UpdateInfo>? UpdateChanged;
 
+    /// <summary>The link to AirPods closed, with the HCI reason. Raised on the read loop; handlers must not block.</summary>
+    public event Action<ulong, byte>? LinkClosed;
+
     public UpdateInfo Update { get; private set; } = UpdateInfo.Unknown;
 
     /// <summary>Service reason code for the state, e.g. "not-usb", "none", "usbip-missing" when Unsupported.</summary>
@@ -226,6 +229,11 @@ internal sealed class ServiceStatus : IDisposable
                             UpdateChanged?.Invoke(info);
                         }
                     }
+                    continue;
+                }
+                if (buffer[0] == ServicePipes.LinkClosedMessage && count >= 10)
+                {
+                    LinkClosed?.Invoke(BinaryPrimitives.ReadUInt64LittleEndian(buffer.AsSpan(1)), buffer[9]);
                     continue;
                 }
                 if (buffer[0] != ServicePipes.ServiceStateMessage || count < 2 || buffer[1] > (byte)ServiceState.Updating)

@@ -295,6 +295,15 @@ internal sealed class StatusPipeServer(Engine engine)
 
     public void BroadcastUpdate() => BroadcastMessage(UpdateMessage());
 
+    public void BroadcastLinkClosed(ulong address, byte reason)
+    {
+        var m = new byte[10];
+        m[0] = Protocol.LinkClosed;
+        BinaryPrimitives.WriteUInt64LittleEndian(m.AsSpan(1), address);
+        m[9] = reason;
+        BroadcastMessage(m);
+    }
+
     private void BroadcastMessage(byte[] m)
     {
         lock (_lock)

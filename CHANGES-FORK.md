@@ -19,7 +19,10 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 | Part | Change |
 | --- | --- |
 | Device ID (`HostIdentity.cs`) | AirPods keep a second device only for hosts whose Bluetooth Device ID names Apple. The service changes the vendor in Windows' answer from Microsoft (`0006`) to Apple (`004C`), only on links to AirPods and only while the setting is on. |
-| Hands-Free (`HciProxy.Voice.cs`) | AirPods tend to hang up after 30 seconds on such a host if it refuses Hands-Free. The service keeps its own Hands-Free session open, without call audio. Windows' Hands-Free stays off. |
+| Order of channels (`HciProxy.Identity.cs`) | AirPods read the Device ID right after connecting. The service opens its own channels (AAP, Hands-Free) once they have read it. Opened about 0.1 s earlier, they were not counted by AirPods that did not remember this PC as an Apple device, and those hung up after 36 s. |
+| ATT channel (`HciProxy.Att.cs`) | When the AirPods start the connection, they open a channel (ATT, L2CAP PSM `0x1F`) that Windows leaves unanswered for 15 s. They held back their settings meanwhile and hung up after 31 s. The service accepts the channel and answers it. |
+| Hands-Free (`HciProxy.Voice.cs`, `HandsFreeAg.cs`) | AirPods hang up after about 30 s on such a host if it refuses Hands-Free. The service keeps its own Hands-Free session open, without call audio. Windows' Hands-Free stays off. Recent firmware sends its battery report there without a line end; it is answered too, or the AirPods close Hands-Free every 10 s while the app is not running. |
+| Coming back (`SmartRouter.cs`) | When this PC joins while an iPhone is connected, the AirPods keep both. The other way round, with this PC there first and alone, they let it go as soon as the iPhone connects (HCI reason `0x14`). WPods then connects again after 4 s as the second device, and this PC plays on unless the iPhone plays; at most twice within 2 minutes. From then on both stay, also when one of them leaves and comes back, until the AirPods are in their case. |
 | Audio stream (`HciProxy.Avdtp.cs`) | AirPods suspend this PC's stream when they play the other device, after which Windows sends nothing more. The service answers the suspend itself, drops the audio meanwhile, and starts the stream again on takeover. |
 | Routing (`SmartRouting.cs`, `SmartRouter.cs`) | Ownership and the messages between the connected devices (AAP `0x06`, `0x0E`, `0x10`, `0x11`, `0x2E`). |
 | Playback detection (`SmartSwitch.cs`, `PlaybackEdge.cs`) | Level of the default output, only while there is something to take over. |
@@ -27,16 +30,16 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 | Low latency (`LowLatencyKeepAlive.cs`) | The keep-alive sound stops while the other device has the AirPods. |
 | Banner (`osd.tsx`, `TrayApp.Hotkeys.cs`) | The hotkey notification window, at the top of the screen, with a take back button. The device name comes from the other device's messages. |
 | Heart rate (`SmartRouter.cs`) | With two devices the AirPods give their sensors only to their owner: starting heart rate claims the ownership first, unless the other device plays or the mic is on. |
-| Stuck connections (`TrayApp.Commands.cs`) | AirPods that connected by themselves and hold back their settings for 5 s are connected again from this PC, before they hang up after 31 s. |
 | Mic (`MicPipeline.cs`) | The mic streams on for 10 s after the last app stopped using it. Opening and closing it in quick succession made one bud drop out or this PC fall silent. |
 | Stream restart (`HciProxy.Avdtp.cs`) | A stream start the AirPods refuse or do not answer is tried again up to 4 times. |
-| Recorder (`HciProxy.Trace.cs`) | Writes the messages of the first 45 s of each connection to `service.log`, without audio, pairing and keys, to find the cause of the hang-ups after 30 to 36 s. |
+| Recorder (`HciProxy.Trace.cs`) | Writes the messages of the first 60 s of each connection to `service.log`, without audio, pairing and keys. It showed the causes of the hang-ups after 31 s and 36 s. |
 | Logs | Up to 100 MB per log. Each AirPods connection logs its length, who ended it and a summary; messages from the other device and sound on this PC are logged in plain text. |
 | Updates (`Updater.cs`) | Checks this fork's releases, so an original release never replaces it. |
 
 ## Known problems
 
-The AirPods sometimes hang up on this PC about 30 seconds after connecting (reason `0x13` in `service.log`). Keeping Hands-Free open made it rarer; the rest of the cause is not known yet. WPods connects them again by itself.
+- When this PC is connected first and alone and another device connects, the sound stops once for a few seconds (see *Coming back*).
+- AirPods hold two devices. With a third one nearby, for example an iPad next to an iPhone, they let this PC go. On the third device, set *Connect to This iPad* (or iPhone) to *When Last Connected* in the AirPods settings.
 
 ## Tested
 

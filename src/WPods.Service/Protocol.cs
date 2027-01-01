@@ -34,6 +34,8 @@ namespace WPods.Service;
 ///   service -> app: 0x20 + u8 state + UTF-8 detail. After connect and on change.
 ///   service -> app: 0x22 + u8 UpdateStatus + u8 flags (1 auto-update on, 2 check finished)
 ///     + UTF-8 "installed\0available\0release notes URL\0error code" (fields empty when none). After connect and on change.
+///   service -> app: 0x29 + u64 address + u8 HCI reason = the link to these AirPods closed (0x14: they made room for
+///     another device).
 ///   app -> service: 0x21 = retry the adapter takeover after the Guard handed it back.
 ///   app -> service: 0x23 + u8 (1 on, 0 off) = auto-update; 0x24 = check for updates; 0x25 = update now;
 ///     0x26 = app started (a downloaded update installs then).
@@ -71,6 +73,7 @@ internal static class Protocol
     public const byte AppStarted = 0x26;
     public const byte SetHdVoice = 0x27;
     public const byte SetMultiDevice = 0x28;
+    public const byte LinkClosed = 0x29;
 
     public const int MaxAapPacket = 1691;
     public const int MaxPcm = 65536;

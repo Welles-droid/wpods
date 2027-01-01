@@ -95,6 +95,10 @@ internal static class SmartRouting
         return list;
     }
 
+    /// <summary>A relayed message that says whether the sender plays something (see <see cref="IsPlaying"/>).</summary>
+    public static bool SaysWhetherItPlays(ReadOnlySpan<byte> p) =>
+        p.Length > 14 && p[4] == 0x11 && p[5] == 0 && p.IndexOf("treamingState"u8) >= 0;
+
     /// <summary>
     /// The sender plays media: streaming state YES with the full audio category (301). System sounds and the moment
     /// after losing the AirPods come with category 100.
