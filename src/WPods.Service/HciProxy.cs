@@ -322,6 +322,7 @@ internal sealed partial class HciProxy
                     if (_aclRoute == Route.Windows)
                     {
                         _aclOut.Add(data[..n].ToArray());
+                        TraceInAddLocked(data[..n]);
                     }
                     else
                     {
@@ -416,6 +417,7 @@ internal sealed partial class HciProxy
         {
             _aclRoute = Route.Windows;
             _aclOut.Add(head.ToArray());
+            TraceInStartLocked(link, head, total);
         }
         _aclHeadHave = 0;
     }
@@ -437,6 +439,10 @@ internal sealed partial class HciProxy
         else if (_aclRoute == Route.Windows)
         {
             _aclOut.End();
+            if (_links.TryGetValue(_aclHandle, out Link? traced))
+            {
+                TraceInEndLocked(traced);
+            }
         }
         _aclRoute = Route.Undecided;
         _aclOurs = [];
@@ -1205,6 +1211,7 @@ internal sealed partial class HciProxy
         BinaryPrimitives.WriteUInt16LittleEndian(l2, (ushort)payload.Length);
         BinaryPrimitives.WriteUInt16LittleEndian(l2.AsSpan(2), cid);
         payload.CopyTo(l2.AsSpan(4));
+        TraceLocked(link, "=>", 0, l2);
         var fragments = new List<byte[]>();
         for (int off = 0; off < l2.Length; off += _aclMaxLength)
         {
@@ -1303,6 +1310,7 @@ internal sealed partial class HciProxy
     {
         byte[] pdu = link.RxPdu!;
         link.RxPdu = null;
+        TraceLocked(link, "<=", 0, pdu);
         ushort cid = BinaryPrimitives.ReadUInt16LittleEndian(pdu.AsSpan(2));
         if (cid == 0x0001)
         {

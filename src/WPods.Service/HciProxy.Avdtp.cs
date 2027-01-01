@@ -18,6 +18,8 @@ internal sealed partial class HciProxy
     private const byte AvdtpSuspend = 0x09;
     private const byte AvdtpSetConfiguration = 0x03;
     private static readonly TimeSpan AvdtpAnswerTimeout = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan StartRetryDelay = TimeSpan.FromSeconds(1);
+    private const int MaxStartRetries = 4;
     // Busy with their other device, AirPods can take over a second to answer.
     private static readonly TimeSpan TakeOverAnswerTimeout = TimeSpan.FromSeconds(4);
 
@@ -41,6 +43,10 @@ internal sealed partial class HciProxy
             ForEachPacket(packets, (handle, pb, payload) =>
             {
                 any = true;
+                if (_links.TryGetValue(handle, out Link? traced))
+                {
+                    TraceLocked(traced, "->", pb, payload);
+                }
                 if (!_links.TryGetValue(handle, out Link? link) || !OnWindowsPacketLocked(link, pb, payload))
                 {
                     drop = false;
@@ -267,8 +273,13 @@ internal sealed partial class HciProxy
         }
         else if (accepted)
         {
+            a.StartRetries = 0;
             a.Streaming = true;
             EndA2dpAwayLocked(link, "START accepted");
+        }
+        else
+        {
+            _ = RetryStartAsync(link, a);
         }
     }
 
@@ -338,8 +349,37 @@ internal sealed partial class HciProxy
             else
             {
                 // AirPods that started without a word drop the link after about 10 s without audio.
+                bool away = link.A2dpAway;
                 EndA2dpAwayLocked(link, "no answer");
+                if (!away)
+                {
+                    _ = RetryStartAsync(link, a);
+                }
             }
+        }
+    }
+
+    // A restart of the stream that the AirPods refuse or do not answer would leave this PC silent: tried again while
+    // Windows plays.
+    private async Task RetryStartAsync(Link link, AvdtpState a)
+    {
+        await Task.Delay(StartRetryDelay).ConfigureAwait(false);
+        lock (_gate)
+        {
+            if (link.Avdtp != a || a.Streaming || !a.WindowsStreaming || a.Seid == 0 || a.OwnLabel >= 0 || link.A2dpHeld
+                || link.CallAudio || link.Voice is not null || !_links.TryGetValue(link.Handle, out Link? current) || current != link)
+            {
+                return;
+            }
+            if (a.StartRetries >= MaxStartRetries)
+            {
+                Log.Warn("a2dp", $"{link.Address:X12}: the stream did not start again after {MaxStartRetries} more tries");
+                a.StartRetries = 0;
+                return;
+            }
+            a.StartRetries++;
+            Log.Info("a2dp", $"{link.Address:X12}: starting the stream again, try {a.StartRetries}");
+            SendOwnAvdtpLocked(link, a, AvdtpStart);
         }
     }
 
@@ -532,5 +572,6 @@ internal sealed partial class HciProxy
         public int OwnLabel = -1;
         /// <summary>Our commands sent so far, so a timeout only acts for the command it was started for.</summary>
         public int OwnSent;
+        public int StartRetries;
     }
 }
