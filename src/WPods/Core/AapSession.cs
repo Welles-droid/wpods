@@ -47,6 +47,7 @@ public sealed class AapSession : IAsyncDisposable
     // as done 1 s after the first 0x09; without one in time the session closes itself and is reopened.
     private static readonly TimeSpan InitialReportWindow = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan InitialReportTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan InitialReportLateAfter = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan HeartRateFirstReadingTimeout = TimeSpan.FromSeconds(12);
     private const int HeartRateAttempts = 3;
     private const uint HeartRatePeriodUs = 1_000_000;
@@ -124,6 +125,9 @@ public sealed class AapSession : IAsyncDisposable
 
     /// <summary>At most one per inbound packet or command; never raised when nothing changed.</summary>
     public event Action<DeviceChange>? Changed;
+
+    /// <summary>The AirPods hold back their settings report. Not on the UI thread; handlers must not block.</summary>
+    public event Action? InitialReportLate;
 
     /// <summary>A heart-rate start attempt is about to be sent. Not on the UI thread; handlers must not block.</summary>
     public event Action? HeartRateStarting;
@@ -828,7 +832,12 @@ public sealed class AapSession : IAsyncDisposable
         try
         {
             long start = Environment.TickCount64;
-            if (!await WaitAsync(firstSetting, InitialReportTimeout, ct).ConfigureAwait(false))
+            if (!await WaitAsync(firstSetting, InitialReportLateAfter, ct).ConfigureAwait(false))
+            {
+                Log.Info("aap", $"init: no 0x09 setting after {InitialReportLateAfter.TotalSeconds:0} s");
+                InitialReportLate?.Invoke();
+            }
+            if (!await WaitAsync(firstSetting, InitialReportTimeout - InitialReportLateAfter, ct).ConfigureAwait(false))
             {
                 Log.Warn("aap", $"init: no 0x09 setting within {InitialReportTimeout.TotalSeconds:0} s; closing the session");
                 await CloseWithoutInitialReportAsync(ct).ConfigureAwait(false);

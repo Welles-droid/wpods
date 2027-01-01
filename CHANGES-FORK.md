@@ -27,6 +27,7 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 | Low latency (`LowLatencyKeepAlive.cs`) | The keep-alive sound stops while the other device has the AirPods. |
 | Banner (`osd.tsx`, `TrayApp.Hotkeys.cs`) | The hotkey notification window, at the top of the screen, with a take back button. The device name comes from the other device's messages. |
 | Heart rate (`SmartRouter.cs`) | With two devices the AirPods give their sensors only to their owner: starting heart rate claims the ownership first, unless the other device plays or the mic is on. |
+| Stuck connections (`TrayApp.Commands.cs`) | AirPods that connected by themselves and hold back their settings for 5 s are connected again from this PC, before they hang up after 31 s. |
 | Mic (`MicPipeline.cs`) | The mic streams on for 10 s after the last app stopped using it. Opening and closing it in quick succession made one bud drop out or this PC fall silent. |
 | Stream restart (`HciProxy.Avdtp.cs`) | A stream start the AirPods refuse or do not answer is tried again up to 4 times. |
 | Recorder (`HciProxy.Trace.cs`) | Writes the messages of the first 45 s of each connection to `service.log`, without audio, pairing and keys, to find the cause of the hang-ups after 30 to 36 s. |
