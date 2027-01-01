@@ -162,6 +162,8 @@ internal sealed partial class TrayApp : ApplicationContext
         _router.Moved += (address, other) => _ui.Post(_ => ShowMoved(address, other), null);
         _smartSwitch = new SmartSwitch(settings, connections, nearby, _router);
         _service.SetMultiDevice(_prefs.SmartSwitch);
+        // Kept alive by its event handlers.
+        _ = new StartVolume(settings, connections, mixer, _router);
         _smartSwitch.Requested += address => _ui.Post(_ => ConnectForPlayback(address), null);
         Program.ActivationRequested += () => _ui.Post(static s => ((TrayApp)s!).ShowMain(), this);
         _service.Changed += state => _ui.Post(_ => OnServiceState(state), null);

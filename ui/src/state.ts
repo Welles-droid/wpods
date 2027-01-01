@@ -76,6 +76,7 @@ export const store = {
   startup: false,
   showCasePopup: true,
   smartSwitch: false,
+  connectVolume: false,
   firstRun: false,
   // The PC's only Bluetooth adapters aren't connected over USB (error B3).
   adapterUnsupported: false,
@@ -278,6 +279,7 @@ export const apply = (msg: HostToMain): void => {
       store.startup = msg.startup;
       store.showCasePopup = msg.showCasePopup;
       store.smartSwitch = msg.smartSwitch;
+      store.connectVolume = msg.connectVolume;
       store.firstRun = msg.firstRun;
       store.adapterUnsupported = msg.adapterUnsupported;
       store.restartPending = msg.restartPending;

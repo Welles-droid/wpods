@@ -261,6 +261,7 @@ type MainInit = { type: 'init' } & Labels &
     startup: boolean;
     showCasePopup: boolean;
     smartSwitch: boolean;
+    connectVolume: boolean;
     firstRun: boolean;
     adapterUnsupported: boolean;
     restartPending: boolean;
@@ -323,6 +324,7 @@ export type MainToHost =
         | 'setStartup'
         | 'setCasePopup'
         | 'setSmartSwitch'
+        | 'setConnectVolume'
         | 'setAutoUpdate'
         | 'setMixerEnabled'
         | 'setHotkeySounds'

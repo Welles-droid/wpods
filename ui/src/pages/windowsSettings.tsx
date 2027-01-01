@@ -103,6 +103,15 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
       post({ type: 'setCasePopup', value });
     },
   });
+  const connectVolume = createSwitchRow({
+    id: 'connectVolumeTitle',
+    title: 'windows.connectVolume',
+    desc: 'windows.connectVolumeDesc',
+    onChange: (value) => {
+      store.connectVolume = value;
+      post({ type: 'setConnectVolume', value });
+    },
+  });
   const smartSwitch = createSwitchRow({
     id: 'smartSwitchTitle',
     title: 'windows.smartSwitch',
@@ -213,6 +222,7 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
           {startup.row}
           {casePopup.row}
           {smartSwitch.row}
+          {connectVolume.row}
           <div class="wp-row wp-row--stack">
             <div class="wp-row__head">
               <div class="wp-row__text">
@@ -308,6 +318,7 @@ export const createWindowsSettings = (ctx: Ctx): Page => {
     setChecked(startup.input, store.startup);
     setChecked(casePopup.input, store.showCasePopup);
     setChecked(smartSwitch.input, store.smartSwitch);
+    setChecked(connectVolume.input, store.connectVolume);
     theme.set(getTheme());
     setChecked(accent.input, getUseAccent());
     const lang = store.languageByCode.get(store.language);

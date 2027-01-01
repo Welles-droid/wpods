@@ -11,6 +11,7 @@ Fork of [FPNDev/wpods](https://github.com/FPNDev/wpods), based on commit `30dc36
 - When the other device starts playing or asks for them, this PC gives them up at once and pauses its media.
 - Nothing is taken over while the AirPods report a call on the other device, or while they are not worn.
 - A banner at the top of the screen shows where the AirPods went. When they moved to the other device, its button takes them back and resumes what was paused.
+- **Start at 70% volume** (off by default): the AirPods get a fixed volume and are unmuted when they connect or move here, instead of bringing the other device's volume along. Another level: `connectVolume` under `ui` in `settings.json`.
 - Sound that was already playing never takes the AirPods back: this PC has to be quiet for 5 seconds and start again.
 
 ## How it works

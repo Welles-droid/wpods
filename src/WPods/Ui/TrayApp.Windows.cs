@@ -263,6 +263,7 @@ internal sealed partial class TrayApp
         w.WriteBoolean("startup", StartupRegistration.IsEnabled());
         w.WriteBoolean("showCasePopup", _prefs.ShowCasePopup != false);
         w.WriteBoolean("smartSwitch", _prefs.SmartSwitch);
+        w.WriteBoolean("connectVolume", _prefs.ConnectVolume is not null);
         w.WriteBoolean("firstRun", !_prefs.FirstRunDone);
         w.WriteBoolean("adapterUnsupported", _adapterUnsupported);
         w.WriteBoolean("restartPending", _restartPending);

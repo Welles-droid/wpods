@@ -279,6 +279,8 @@
     "windows.latencyMicDesc": "Bir uygulama mikrofonu açtığı anda mikrofon hazırdır.",
     "windows.latencyMicNote": "Mikrofon açık kalır; bu nedenle AirPods daha fazla pil harcayabilir.",
     "windows.latencyMicHdNote": "Ses mono kalır ve AirPods daha fazla pil harcayabilir.",
+    "windows.connectVolume": "%70 sesle başlat",
+    "windows.connectVolumeDesc": "AirPods bu bilgisayara her bağlandığında veya geçtiğinde sesi %70 yapar ve sessizden çıkarır; diğer aygıtın ses düzeyini taşımaz.",
     "windows.smartSwitch": "Otomatik geçiş",
     "windows.smartSwitchDesc": "Bu bilgisayarda ses çalmaya başladığında, taktığınız AirPods’u diğer aygıtınızdan devralır. Arama sırasında devralmaz.",
     "windows.startup": "Windows ile başlat",

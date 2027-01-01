@@ -279,6 +279,8 @@
     "windows.latencyMicDesc": "Your mic is live the moment an app opens it.",
     "windows.latencyMicNote": "The mic stays on, so your AirPods may use more battery.",
     "windows.latencyMicHdNote": "Sound stays mono, and your AirPods may use more battery.",
+    "windows.connectVolume": "Start at 70% volume",
+    "windows.connectVolumeDesc": "Set the AirPods to 70% and unmute them each time they connect or move to this PC, instead of keeping your other device's volume.",
     "windows.smartSwitch": "Automatic switching",
     "windows.smartSwitchDesc": "When this PC starts playing, take over the AirPods you're wearing from your other device. Never during a call.",
     "windows.startup": "Start with Windows",

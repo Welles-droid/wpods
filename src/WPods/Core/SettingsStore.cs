@@ -51,6 +51,8 @@ public sealed record UiPrefs
     public bool? ShowCasePopup { get; init; }
     /// <summary>Take worn AirPods over from another device when this PC starts playing.</summary>
     public bool SmartSwitch { get; init; }
+    /// <summary>Windows volume in percent the AirPods get when they connect or come over. Null = left alone.</summary>
+    public int? ConnectVolume { get; init; }
     /// <summary>"system" (Windows UI language) or a locale file's ISO code.</summary>
     public string Language { get; init; } = "system";
     /// <summary>Main window height in DIPs.</summary>

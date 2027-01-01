@@ -76,6 +76,18 @@ internal sealed partial class SmartRouter
         }
     }
 
+    /// <summary>The AirPods play another device right now.</summary>
+    public bool OtherPlays
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _sourceKind != 0 && _others.Contains(_sourceAddress);
+            }
+        }
+    }
+
     /// <summary>This PC is playing and about to connect: take the AirPods as soon as they are.</summary>
     public void ClaimNext()
     {

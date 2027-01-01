@@ -181,6 +181,9 @@ internal sealed partial class TrayApp
                 _service.SetMultiDevice(_prefs.SmartSwitch);
                 _smartSwitch.Update();
                 break;
+            case "setConnectVolume" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                SavePrefs(_prefs with { ConnectVolume = m.Value.GetBoolean() ? StartVolume.DefaultPercent : null });
+                break;
             case "setStartup" when m.Value.ValueKind is JsonValueKind.True or JsonValueKind.False:
                 if (!SetStartup(m.Value.GetBoolean()))
                 {
