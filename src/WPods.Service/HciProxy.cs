@@ -397,6 +397,10 @@ internal sealed partial class HciProxy
                     {
                         NoteInboundSignalingLocked(link, head[8..]);
                     }
+                    if (!link.InboundOurs)
+                    {
+                        NoteIdentityRequestLocked(link, cid, head[8..]);
+                    }
                     if (cid == 0x0001 && !link.InboundOurs && link.Ids.Count > 0 && head.Length >= 10)
                     {
                         Log.Info("aap", $"{link.Address:X12}: signaling 0x{head[8]:X2} id 0x{head[9]:X2} for Windows while ours wait ({link.Ids.Count})");
@@ -705,11 +709,8 @@ internal sealed partial class HciProxy
             }
             ch = new AapChannel(link, NextCidLocked());
             link.Aap = ch;
-            if (link.Encrypted)
-            {
-                ConnectLocked(ch);
-            }
-            Log.Info("aap", $"{address:X12}: opening channel 0x{ch.LocalCid:X4}{(link.Encrypted ? "" : " after encryption")}");
+            OpenWaitingLocked(link);
+            Log.Info("aap", $"{address:X12}: opening channel 0x{ch.LocalCid:X4}{(!link.Encrypted ? " after encryption" : ch.RequestSent ? "" : " once the AirPods have read the Device ID")}");
         }
         int error;
         try
@@ -1025,13 +1026,9 @@ internal sealed partial class HciProxy
                     {
                         bool was = link.Encrypted;
                         link.Encrypted = e[5] != 0;
-                        if (!was && link.Encrypted && link.Aap is { RequestSent: false } ch)
+                        if (!was)
                         {
-                            ConnectLocked(ch);
-                        }
-                        if (!was && link.Encrypted && link.Decline is { Step: DeclineStep.Waiting } decline)
-                        {
-                            ConnectDeclineLocked(link, decline);
+                            OpenWaitingLocked(link);
                         }
                     }
                     break;
@@ -1917,6 +1914,10 @@ internal sealed partial class HciProxy
         /// <summary>Windows' cached SDP records of the device list AAP (PSM 0x1001): AirPods.</summary>
         public bool AapDevice;
         public HandsFreeDecline? Decline;
+        /// <summary>How far the AirPods are with this PC's Device ID, and Windows' CID of the channel they read it on.</summary>
+        public HciProxy.IdentityStep Identity;
+        public ushort IdentityCid;
+        public bool IdentityAwaited;
         /// <summary>The ATT channel the AirPods opened to this PC.</summary>
         public HciProxy.AttBearer? Att;
         /// <summary>HD voice: our voice link on this link, and an app channel waiting for Hands-Free to connect.</summary>

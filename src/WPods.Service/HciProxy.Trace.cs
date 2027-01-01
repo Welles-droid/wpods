@@ -4,7 +4,7 @@ namespace WPods.Service;
 
 /// <summary>
 /// Records what this PC and the AirPods say to each other in the first <see cref="TraceMs"/> of a connection in the log,
-/// to find what the AirPods wait for when they hang up after 30 to 36 s. Left out: audio, pairing (SMP) and the AAP
+/// to find what the AirPods wait for when they hang up after half a minute. Left out: audio, pairing (SMP) and the AAP
 /// channel, which the app logs itself without its keys.
 /// </summary>
 internal sealed partial class HciProxy

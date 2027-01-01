@@ -34,9 +34,10 @@ internal sealed partial class HciProxy
     {
         lock (_gate)
         {
-            if (MultiDevice && HostIdentity.Rewrite(packets, h => _links.TryGetValue(h, out Link? l) && l.AapDevice) is { } vendor)
+            if (MultiDevice && HostIdentity.Rewrite(packets, h => _links.TryGetValue(h, out Link? l) && l.AapDevice) is { } answer)
             {
-                Log.Info("hci", $"Device ID answer to the AirPods: vendor {vendor:X4} -> 004C");
+                Log.Info("hci", $"Device ID answer to the AirPods: vendor {answer.Vendor:X4} -> 004C");
+                IdentityAnsweredLocked(_links[answer.Handle]);
             }
             bool drop = true;
             bool any = false;

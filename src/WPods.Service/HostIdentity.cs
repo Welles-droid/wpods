@@ -11,18 +11,21 @@ internal static class HostIdentity
     private const ushort AppleVendor = 0x004C;
     private const ushort BluetoothSigSource = 0x0001;
 
-    /// <summary>One transfer of HCI ACL packets; <paramref name="wanted"/> picks the links. The replaced vendor, or null.</summary>
-    public static ushort? Rewrite(Span<byte> packets, Func<int, bool> wanted)
+    /// <summary>
+    /// One transfer of HCI ACL packets; <paramref name="wanted"/> picks the links. The link of the changed answer and the
+    /// replaced vendor, or null.
+    /// </summary>
+    public static (int Handle, ushort Vendor)? Rewrite(Span<byte> packets, Func<int, bool> wanted)
     {
-        ushort? replaced = null;
+        (int, ushort)? replaced = null;
         for (int at = 0; at + 4 <= packets.Length;)
         {
             ushort header = BinaryPrimitives.ReadUInt16LittleEndian(packets[at..]);
             int length = BinaryPrimitives.ReadUInt16LittleEndian(packets[(at + 2)..]);
             int end = Math.Min(packets.Length, at + 4 + length);
-            if (((header >> 12) & 3) != 1 && wanted(header & 0x0FFF))
+            if (((header >> 12) & 3) != 1 && wanted(header & 0x0FFF) && RewriteL2cap(packets[(at + 4)..end]) is { } vendor)
             {
-                replaced = RewriteL2cap(packets[(at + 4)..end]) ?? replaced;
+                replaced = (header & 0x0FFF, vendor);
             }
             at += 4 + length;
         }
