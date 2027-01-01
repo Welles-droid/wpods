@@ -165,6 +165,11 @@ public sealed class MicPipeline
     private bool _directListener;
     // Low mic latency of the attached pair: the mic streams with nobody listening, so a recording starts at once.
     private bool _keepOn;
+    // The mic keeps streaming for LingerMs after the last listener left: AirPods can lose a bud or stay silent when it
+    // stops, and dictation opens and closes it in quick succession.
+    private const int LingerMs = 10_000;
+    private bool _lingering;
+    private int _lingers;
     // The AirPods' latest audio state report has their mic streaming.
     private bool _micOn;
     // Hands-Free has the AirPods mic during call audio (seen by the service or reported in 0x0E) or while an app records
@@ -341,6 +346,7 @@ public sealed class MicPipeline
             {
                 _session = null;
                 _keepOn = false;
+                _lingering = false;
                 ResetHandsFreeLocked();
                 UpdateStatusLocked("session detached");
             }
@@ -568,8 +574,15 @@ public sealed class MicPipeline
             // Already streaming for the other listener.
             return;
         }
+        _lingering = false;
+        _lingers++;
         if (!_capturing)
         {
+            if (!_keepOn && !_hdVoice && _startSent && !_handsFreeAudio)
+            {
+                _lingering = true;
+                _ = EndLingerAsync(_lingers);
+            }
             ApplyStreamingLocked("capture stopped");
             UpdateStatusLocked(reason);
             return;
@@ -590,7 +603,37 @@ public sealed class MicPipeline
         ApplyStreamingLocked("capture started");
     }
 
-    private bool StreamingLocked => (_stereoMic || _hdVoice) && (_capturing || _keepOn);
+    private async Task EndLingerAsync(int linger)
+    {
+        await Task.Delay(LingerMs).ConfigureAwait(false);
+        lock (_lock)
+        {
+            if (_lingers == linger)
+            {
+                EndLingerLocked($"nobody listened for {LingerMs / 1000} s");
+            }
+        }
+    }
+
+    /// <summary>The AirPods go to another device: their mic must not keep them here.</summary>
+    public void EndLinger()
+    {
+        lock (_lock)
+        {
+            EndLingerLocked("the AirPods moved");
+        }
+    }
+
+    private void EndLingerLocked(string reason)
+    {
+        if (_lingering)
+        {
+            _lingering = false;
+            ApplyStreamingLocked(reason);
+        }
+    }
+
+    private bool StreamingLocked => (_stereoMic || _hdVoice) && (_capturing || _keepOn || _lingering);
 
     // The AirPods mic streams while someone listens or, with low mic latency, all the time (only with the stereo mic or
     // HD voice).

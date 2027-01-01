@@ -12,6 +12,7 @@ internal sealed partial class StartVolume
     public const int DefaultPercent = 70;
 
     private const int TickMs = 500;
+    private const int LogMs = 2_000;
     // The AirPods report their volume some time after connecting: watched this long, and corrected.
     private const int WatchMs = 6_000;
     private const float Tolerance = 0.015f;
@@ -30,13 +31,20 @@ internal sealed partial class StartVolume
     private readonly ConnectionManager _connections;
     private readonly SmartRouter _router;
     private int _generation;
+    private int _watched;
+    // Last volume logged in percent, -1 = muted.
+    private int _seen = int.MinValue;
 
     public StartVolume(SettingsStore settings, ConnectionManager connections, SmartRouter router)
     {
         _settings = settings;
         _connections = connections;
         _router = router;
-        connections.Attached += session => Begin(session.Address, "connected");
+        connections.Attached += session =>
+        {
+            Begin(session.Address, "connected");
+            _ = LogChangesAsync(session.Address, Interlocked.Increment(ref _watched));
+        };
         router.Moved += (address, other) =>
         {
             if (other is null)
@@ -44,6 +52,20 @@ internal sealed partial class StartVolume
                 Begin(address, "moved here");
             }
         };
+    }
+
+    // Only logged: whoever changed it, the AirPods, Windows or the user.
+    private async Task LogChangesAsync(ulong address, int watch)
+    {
+        while (true)
+        {
+            await Task.Delay(LogMs).ConfigureAwait(false);
+            if (Volatile.Read(ref _watched) != watch || _connections.Session?.Address != address)
+            {
+                return;
+            }
+            Apply(address, null, "");
+        }
     }
 
     private void Begin(ulong address, string why)
@@ -72,7 +94,7 @@ internal sealed partial class StartVolume
         }
     }
 
-    private void Apply(ulong address, int percent, string why)
+    private void Apply(ulong address, int? percent, string why)
     {
         if (_connections.GetDevices().Find(d => d.Address == address)?.Name is not { Length: > 0 } name)
         {
@@ -82,7 +104,7 @@ internal sealed partial class StartVolume
     }
 
     // Every active output Windows names "Headphones (<name of the pair>)". Not taken from the Mixer: it leaves them out.
-    private static unsafe void SetVolume(string name, int percent, string why)
+    private unsafe void SetVolume(string name, int? percent, string why)
     {
         void* enumerator = null;
         void* outputs = null;
@@ -140,7 +162,7 @@ internal sealed partial class StartVolume
         }
     }
 
-    private static unsafe void SetVolume(void* device, int percent, string why)
+    private unsafe void SetVolume(void* device, int? percent, string why)
     {
         void* volume = null;
         try
@@ -155,7 +177,17 @@ internal sealed partial class StartVolume
             {
                 return;
             }
-            float wanted = percent / 100f;
+            int now = muted == 0 ? (int)MathF.Round(level * 100) : -1;
+            if (now != _seen)
+            {
+                Log.Info("volume", $"Windows volume of the AirPods: {level * 100:0} %{(muted == 0 ? "" : " muted")}");
+                _seen = now;
+            }
+            if (percent is null)
+            {
+                return;
+            }
+            float wanted = percent.Value / 100f;
             if (muted == 0 && MathF.Abs(level - wanted) <= Tolerance)
             {
                 return;
