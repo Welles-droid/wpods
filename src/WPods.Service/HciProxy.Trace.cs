@@ -9,7 +9,7 @@ namespace WPods.Service;
 /// </summary>
 internal sealed partial class HciProxy
 {
-    private const int TraceMs = 45_000;
+    private const int TraceMs = 60_000;
     private const int TraceBytes = 260;
 
     // The inbound packet for Windows being read: its start, while its link is traced.
@@ -58,7 +58,13 @@ internal sealed partial class HciProxy
         }
         int length = BinaryPrimitives.ReadUInt16LittleEndian(payload);
         ushort cid = BinaryPrimitives.ReadUInt16LittleEndian(payload[2..]);
-        if (cid is 0x0006 or 0x0007 || (link.Avdtp is { } a && a.MediaRemote != 0 && cid == a.MediaRemote)
+        if (cid is 0x0006 or 0x0007)
+        {
+            // Pairing: that it happens and which step, never its content.
+            Log.Info("trace", $"+{Environment.TickCount64 - link.OpenedAt} {way} {cid:X4} {length}: pairing step 0x{(payload.Length > 4 ? payload[4] : 0):X2} (not logged)");
+            return;
+        }
+        if ((link.Avdtp is { } a && a.MediaRemote != 0 && cid == a.MediaRemote)
             || (link.Aap is { } ch && (cid == ch.LocalCid || cid == ch.RemoteCid)))
         {
             return;

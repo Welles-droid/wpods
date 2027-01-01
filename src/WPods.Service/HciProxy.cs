@@ -388,6 +388,7 @@ internal sealed partial class HciProxy
                 {
                     ushort cid = BinaryPrimitives.ReadUInt16LittleEndian(head[6..]);
                     link.InboundOurs = (link.Aap is { } ch && cid == ch.LocalCid) || (link.Decline is { } decline && cid == decline.LocalCid)
+                        || (link.Att is { } att && cid == att.LocalCid)
                         || (cid == 0x0001 && SignalingIsOursLocked(link, head[8..]))
                         || (cid == 0x0001 && (link.Aap is not null || link.Decline is not null || link.Ids.Count > 0) && HasSeveralCommands(head))
                         || IsOwnAvdtpAnswer(link, cid, head[8..])
@@ -1257,7 +1258,8 @@ internal sealed partial class HciProxy
         // The AirPods open RFCOMM for Hands-Free while Windows has it off: refused here at once (see RefusesRfcommLocked).
         if (code == 0x02)
         {
-            return sig.Length >= 8 && BinaryPrimitives.ReadUInt16LittleEndian(sig[4..]) == RfcommPsm && RefusesRfcommLocked(link);
+            return TakesAttLocked(link, sig)
+                || (sig.Length >= 8 && BinaryPrimitives.ReadUInt16LittleEndian(sig[4..]) == RfcommPsm && RefusesRfcommLocked(link));
         }
         // Configure_Request and Disconnection_Request name the destination CID first: ours.
         if (code is not (0x04 or 0x06) || sig.Length < 6)
@@ -1265,7 +1267,8 @@ internal sealed partial class HciProxy
             return false;
         }
         ushort dcid = BinaryPrimitives.ReadUInt16LittleEndian(sig[4..]);
-        return (link.Aap is { } ch && dcid == ch.LocalCid) || (link.Decline is { } decline && dcid == decline.LocalCid);
+        return (link.Aap is { } ch && dcid == ch.LocalCid) || (link.Decline is { } decline && dcid == decline.LocalCid)
+            || (link.Att is { } att && dcid == att.LocalCid);
     }
 
     // Windows answers an RFCOMM channel from the AirPods while their Hands-Free service is off, but never their first
@@ -1370,6 +1373,10 @@ internal sealed partial class HciProxy
         {
             OnDeclineFrameLocked(link, decline, pdu.AsSpan(4));
         }
+        else if (link.Att is { } att && cid == att.LocalCid)
+        {
+            OnAttDataLocked(link, att, pdu.AsSpan(4));
+        }
         else if (link.Avdtp is { } avdtp && cid == avdtp.SignalLocal && pdu.Length >= 6)
         {
             if ((pdu[4] & 0x03) == 0)
@@ -1447,6 +1454,9 @@ internal sealed partial class HciProxy
                 decline.RemoteConfigured = true;
                 CheckDeclineOpenLocked(link, decline);
                 break;
+            case 0x04 when link.Att is { } att && BinaryPrimitives.ReadUInt16LittleEndian(d) == att.LocalCid:
+                SendCommandLocked(link, 0x05, id, [(byte)att.RemoteCid, (byte)(att.RemoteCid >> 8), 0, 0, 0, 0]);
+                break;
             case 0x04 when ch is not null:
                 SendCommandLocked(link, 0x05, id, [(byte)ch.RemoteCid, (byte)(ch.RemoteCid >> 8), 0, 0, 0, 0]);
                 ch.RemoteConfigured = true;
@@ -1499,6 +1509,9 @@ internal sealed partial class HciProxy
                 StopVoiceLocked(link, "Hands-Free closed by the AirPods");
                 DeclineEndedLocked(link, decline);
                 break;
+            case 0x06 when link.Att is { } att && BinaryPrimitives.ReadUInt16LittleEndian(d) == att.LocalCid:
+                CloseAttLocked(link, att, id);
+                break;
             case 0x06 when ch is not null:
                 SendCommandLocked(link, 0x07, id, Cids(ch.LocalCid, ch.RemoteCid));
                 Log.Info("aap", $"{link.Address:X12}: channel closed by the AirPods");
@@ -1530,6 +1543,9 @@ internal sealed partial class HciProxy
                     }
                     break;
                 }
+            case 0x02 when d.Length >= 4 && BinaryPrimitives.ReadUInt16LittleEndian(d) == AttPsm:
+                OnAttRequestLocked(link, id, d);
+                break;
             case 0x02 when d.Length >= 4:
                 // RefusesRfcommLocked said so: "PSM not supported", Windows never sees the request.
                 Log.Info("hfp", $"{link.Address:X12}: Hands-Free is off in Windows: the AirPods' RFCOMM channel refused");
@@ -1901,6 +1917,8 @@ internal sealed partial class HciProxy
         /// <summary>Windows' cached SDP records of the device list AAP (PSM 0x1001): AirPods.</summary>
         public bool AapDevice;
         public HandsFreeDecline? Decline;
+        /// <summary>The ATT channel the AirPods opened to this PC.</summary>
+        public HciProxy.AttBearer? Att;
         /// <summary>HD voice: our voice link on this link, and an app channel waiting for Hands-Free to connect.</summary>
         public VoiceLink? Voice;
         public AapChannel? VoiceWanted;
