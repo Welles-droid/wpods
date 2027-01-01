@@ -125,6 +125,9 @@ public sealed class AapSession : IAsyncDisposable
     /// <summary>At most one per inbound packet or command; never raised when nothing changed.</summary>
     public event Action<DeviceChange>? Changed;
 
+    /// <summary>A heart-rate start attempt is about to be sent. Not on the UI thread; handlers must not block.</summary>
+    public event Action? HeartRateStarting;
+
     /// <summary>Call audio (Hands-Free) starts being set up on this link (true) or ends; raised on the read loop.</summary>
     public event Action<bool>? CallAudioChanged;
 
@@ -863,6 +866,7 @@ public sealed class AapSession : IAsyncDisposable
             {
                 TaskCompletionSource reading = NewSignal();
                 _heartRateReading = reading;
+                HeartRateStarting?.Invoke();
                 if (!await SendHeartRateStartAsync(ct).ConfigureAwait(false))
                 {
                     SetHeartRateStatus(HeartRateStatus.Failed, clearReading: false);

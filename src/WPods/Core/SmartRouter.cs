@@ -25,12 +25,17 @@ internal sealed partial class SmartRouter
     private readonly LowLatencyKeepAlive _keepAlive;
     private readonly Lock _lock = new();
     // Under _lock.
+    // Audio source kinds: 0x01 call, 0x20 mic.
+    private const byte MicKinds = 0x21;
+
     private AapSession? _session;
     private List<ulong> _others = [];
     private List<ulong> _ready = [];
     private long _tookOverAt;
     private ulong _self;
     private bool _owns = true;
+    // The AirPods confirmed the ownership to this PC; _owns alone can be an assumption.
+    private bool _ownsReported;
     private ulong _sourceAddress;
     private byte _sourceKind;
     private long _attachedAt;
@@ -192,6 +197,7 @@ internal sealed partial class SmartRouter
             _others = [];
             _self = LocalAddress();
             _owns = true;
+            _ownsReported = false;
             _sourceAddress = 0;
             _sourceKind = 0;
             _attachedAt = Environment.TickCount64;
@@ -207,12 +213,45 @@ internal sealed partial class SmartRouter
             _keepAlive.Suspend(true);
         }
         session.PacketReceived += OnPacket;
+        session.HeartRateStarting += OnHeartRateStarting;
         Log.Info("route", $"this PC is {Mac.Format(_self)}");
+    }
+
+    // With two devices the AirPods open their sensors only to the one that owns them, and report it once they do. Playing
+    // is not enough: a PC that connected second can play without being the owner.
+    private void OnHeartRateStarting()
+    {
+        AapSession? session;
+        lock (_lock)
+        {
+            bool other = _sourceKind != 0 && _others.Contains(_sourceAddress);
+            // The claim restarts this PC's stream, which the AirPods refuse while their mic is on. Tried again with the next attempt.
+            bool mic = _sourceAddress == _self && (_sourceKind & MicKinds) != 0;
+            if (_others.Count == 0 || _ownsReported || other || mic)
+            {
+                if (!_ownsReported && (other || mic))
+                {
+                    Log.Info("route", $"heart rate: not claiming the sensors now, {(other ? "the other device plays" : "the mic is on")}");
+                }
+                return;
+            }
+            session = _session;
+            _owns = true;
+        }
+        if (session is null)
+        {
+            return;
+        }
+        Log.Info("route", "heart rate: claiming the ownership for the sensors");
+        Send(session, [SmartRouting.Owns(true)]);
+        _keepAlive.Suspend(false);
+        Changed?.Invoke();
     }
 
     private void OnDetached(AapSession session)
     {
         session.PacketReceived -= OnPacket;
+        session.HeartRateStarting -= OnHeartRateStarting;
         bool dropped = false;
         lock (_lock)
         {
@@ -313,6 +352,10 @@ internal sealed partial class SmartRouter
         else if (p[4] == 0x09 && p[6] == Aap.OwnsConnectionId)
         {
             Log.Info("route", $"AirPods report ownership {p[7]}");
+            lock (_lock)
+            {
+                _ownsReported = p[7] != 0;
+            }
             if (p[7] == 0)
             {
                 GiveUp("AirPods report another owner");
@@ -397,6 +440,7 @@ internal sealed partial class SmartRouter
                 return;
             }
             _owns = false;
+            _ownsReported = false;
             _giveUps++;
             session = _session;
         }
